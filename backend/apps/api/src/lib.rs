@@ -1,0 +1,387 @@
+use std::any::Any;
+use std::future::{Future, IntoFuture};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use omicx_runtime::cache::Cache;
+use omicx_runtime::database;
+use serde::Serialize;
+use sqlx::PgPool;
+use tower_http::catch_panic::CatchPanicLayer;
+use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer, ExposeHeaders};
+use tower_http::set_header::SetResponseHeaderLayer;
+use utoipa::{OpenApi, ToSchema};
+use uuid::Uuid;
+
+pub const REQUEST_ID_HEADER: &str = "x-request-id";
+pub const CORRELATION_ID_HEADER: &str = "x-correlation-id";
+
+#[derive(Clone)]
+pub struct AppState {
+    pub database: PgPool,
+    pub cache: Cache,
+    pub request_timeout: Duration,
+}
+
+#[derive(Clone, Debug)]
+pub struct RequestContext {
+    pub request_id: String,
+    pub correlation_id: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LiveResponse {
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadinessChecks {
+    pub database: String,
+    pub cache: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadyResponse {
+    pub status: String,
+    pub checks: ReadinessChecks,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorResponse {
+    pub error: ErrorBody,
+}
+
+impl ErrorResponse {
+    pub fn new(code: &str, message: &str) -> Self {
+        Self {
+            error: ErrorBody {
+                code: code.to_owned(),
+                message: message.to_owned(),
+            },
+        }
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "OMICX API",
+        version = "0.1.0",
+        description = "Step 01 foundation API. Only health and OpenAPI endpoints are implemented in this milestone.",
+        license(name = "UNLICENSED")
+    ),
+    paths(health_live, health_ready),
+    components(schemas(LiveResponse, ReadyResponse, ReadinessChecks, ErrorResponse, ErrorBody))
+)]
+pub struct ApiDoc;
+
+#[utoipa::path(
+    get,
+    path = "/health/live",
+    tag = "health",
+    responses((status = 200, description = "API process is alive", body = LiveResponse))
+)]
+pub async fn health_live() -> Json<LiveResponse> {
+    Json(LiveResponse {
+        status: "ok".to_owned(),
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/health/ready",
+    tag = "health",
+    responses(
+        (status = 200, description = "API is ready: PostgreSQL is reachable; Redis may be healthy or degraded", body = ReadyResponse),
+        (status = 503, description = "API is not ready: PostgreSQL is unavailable", body = ReadyResponse)
+    )
+)]
+pub async fn health_ready(State(state): State<AppState>) -> (StatusCode, Json<ReadyResponse>) {
+    // Check both dependencies independently so a Redis outage is reported
+    // without hiding a PostgreSQL failure.
+    let database_ok = database::health_check(&state.database).await.is_ok();
+    let cache = state.cache.health_check().await;
+
+    let (status_code, status) = if database_ok {
+        (StatusCode::OK, "ready")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+    };
+
+    (
+        status_code,
+        Json(ReadyResponse {
+            status: status.to_owned(),
+            checks: ReadinessChecks {
+                database: if database_ok { "ok" } else { "unavailable" }.to_owned(),
+                cache: cache.as_str().to_owned(),
+            },
+        }),
+    )
+}
+
+pub async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
+    Json(ApiDoc::openapi())
+}
+
+pub async fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(ErrorResponse::new("not_found", "Resource not found")),
+    )
+        .into_response()
+}
+
+pub async fn method_not_allowed() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        Json(ErrorResponse::new(
+            "method_not_allowed",
+            "Method not allowed for this resource",
+        )),
+    )
+        .into_response()
+}
+
+fn sanitize_header_id(value: Option<&HeaderValue>) -> Option<String> {
+    let raw = value?.to_str().ok()?.trim();
+
+    if raw.is_empty() || raw.len() > 128 {
+        return None;
+    }
+
+    let valid = raw
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+
+    valid.then(|| raw.to_owned())
+}
+
+async fn request_context(mut request: Request, next: Next) -> Response {
+    let request_id = sanitize_header_id(request.headers().get(REQUEST_ID_HEADER))
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let correlation_id = sanitize_header_id(request.headers().get(CORRELATION_ID_HEADER))
+        .unwrap_or_else(|| request_id.clone());
+
+    request.extensions_mut().insert(RequestContext {
+        request_id: request_id.clone(),
+        correlation_id: correlation_id.clone(),
+    });
+
+    let method = request.method().clone();
+    // Only the path is logged: query strings, headers, and bodies can contain secrets.
+    let path = request.uri().path().to_owned();
+    let started = Instant::now();
+
+    let mut response = next.run(request).await;
+    let status = response.status();
+
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&request_id) {
+        headers.insert(HeaderName::from_static(REQUEST_ID_HEADER), value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&correlation_id) {
+        headers.insert(HeaderName::from_static(CORRELATION_ID_HEADER), value);
+    }
+
+    tracing::info!(
+        request_id = %request_id,
+        correlation_id = %correlation_id,
+        method = %method,
+        path = %path,
+        status = status.as_u16(),
+        latency_ms = started.elapsed().as_millis() as u64,
+        "request completed"
+    );
+
+    response
+}
+
+async fn request_timeout(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let request_id = request
+        .extensions()
+        .get::<RequestContext>()
+        .map(|context| context.request_id.clone());
+
+    match tokio::time::timeout(state.request_timeout, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => {
+            tracing::warn!(
+                request_id = request_id.as_deref().unwrap_or("unknown"),
+                "request exceeded configured timeout"
+            );
+            (
+                StatusCode::REQUEST_TIMEOUT,
+                Json(ErrorResponse::new("request_timeout", "Request timed out")),
+            )
+                .into_response()
+        }
+    }
+}
+
+fn handle_panic(_panic: Box<dyn Any + Send + 'static>) -> Response {
+    tracing::error!("request handler panicked");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ErrorResponse::new(
+            "internal_error",
+            "Internal server error",
+        )),
+    )
+        .into_response()
+}
+
+fn build_cors(origins: &[String]) -> CorsLayer {
+    let allowed_origins = origins
+        .iter()
+        .filter_map(|origin| HeaderValue::from_str(origin).ok())
+        .collect::<Vec<_>>();
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(allowed_origins))
+        .allow_methods(AllowMethods::list([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ]))
+        .allow_headers(AllowHeaders::list([
+            header::ACCEPT,
+            header::CONTENT_TYPE,
+            HeaderName::from_static(REQUEST_ID_HEADER),
+            HeaderName::from_static(CORRELATION_ID_HEADER),
+        ]))
+        .expose_headers(ExposeHeaders::list([
+            HeaderName::from_static(REQUEST_ID_HEADER),
+            HeaderName::from_static(CORRELATION_ID_HEADER),
+        ]))
+        .allow_credentials(false)
+        .max_age(Duration::from_secs(600))
+}
+
+fn security_header_layer(
+    name: &'static str,
+    value: &'static str,
+) -> SetResponseHeaderLayer<HeaderValue> {
+    SetResponseHeaderLayer::overriding(
+        HeaderName::from_static(name),
+        HeaderValue::from_static(value),
+    )
+}
+
+pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router {
+    Router::new()
+        .route("/health/live", get(health_live))
+        .route("/health/ready", get(health_ready))
+        .route("/api/v1/openapi.json", get(openapi_json))
+        .fallback(not_found)
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_timeout,
+        ))
+        .layer(security_header_layer("x-content-type-options", "nosniff"))
+        .layer(security_header_layer("x-frame-options", "DENY"))
+        .layer(security_header_layer("referrer-policy", "no-referrer"))
+        .layer(security_header_layer(
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        ))
+        .layer(security_header_layer(
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'",
+        ))
+        .layer(security_header_layer("cache-control", "no-store"))
+        .layer(CatchPanicLayer::custom(handle_panic))
+        .layer(build_cors(cors_allowed_origins))
+        .layer(middleware::from_fn(request_context))
+        .with_state(state)
+}
+
+/// Serves the API and stops accepting new work when `shutdown` resolves,
+/// allowing in-flight requests a bounded grace period.
+pub async fn serve_with_shutdown(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> Result<(), std::io::Error> {
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
+    let graceful = axum::serve(listener, app).with_graceful_shutdown(async move {
+        let mut receiver = shutdown_rx;
+        let _ = receiver.wait_for(|value| *value).await;
+    });
+
+    let mut server = std::pin::pin!(graceful.into_future());
+    let mut shutdown = std::pin::pin!(shutdown);
+
+    tokio::select! {
+        result = &mut server => result,
+        _ = &mut shutdown => {
+            let _ = shutdown_tx.send(true);
+            match tokio::time::timeout(grace, &mut server).await {
+                Ok(result) => result,
+                Err(_) => {
+                    tracing::warn!(
+                        grace_seconds = grace.as_secs(),
+                        "graceful shutdown grace period elapsed; closing server"
+                    );
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_ids_are_sanitized_and_bounded() {
+        assert_eq!(
+            sanitize_header_id(Some(&HeaderValue::from_static("abc-123_XYZ.9"))),
+            Some("abc-123_XYZ.9".to_owned())
+        );
+        assert_eq!(
+            sanitize_header_id(Some(&HeaderValue::from_static("bad value"))),
+            None
+        );
+        assert_eq!(
+            sanitize_header_id(Some(&HeaderValue::from_static(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ))),
+            None
+        );
+        assert_eq!(sanitize_header_id(None), None);
+    }
+
+    #[test]
+    fn error_response_has_consistent_shape() {
+        let response = ErrorResponse::new("not_found", "Resource not found");
+        let value = serde_json::to_value(response).expect("error response should serialize");
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "error": {
+                    "code": "not_found",
+                    "message": "Resource not found"
+                }
+            })
+        );
+    }
+}

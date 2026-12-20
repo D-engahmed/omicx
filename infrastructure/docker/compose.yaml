@@ -1,0 +1,48 @@
+# OMICX Step 01 local development infrastructure.
+# Development-only credentials. Never use these credentials in production.
+# Host ports are bound to loopback and intentionally avoid 5432/6379 so unrelated
+# local containers are never disturbed. Redis uses 55433 because this Windows host
+# reserves the 56292-56391 TCP range (which includes 56379).
+name: omicx
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_DB: omicx
+      POSTGRES_USER: omicx
+      POSTGRES_PASSWORD: omicx_dev_password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      TZ: UTC
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - omicx_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omicx -d omicx"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  redis:
+    image: redis:8.2.13-alpine@sha256:c2f846a0f0768d6b8049518442de3de14b71e07e12a1450fcb2573602ac0dcf3
+    command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      TZ: UTC
+    ports:
+      - "127.0.0.1:55433:6379"
+    volumes:
+      - omicx_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  omicx_postgres_data:
+    name: omicx_postgres_data
+  omicx_redis_data:
+    name: omicx_redis_data

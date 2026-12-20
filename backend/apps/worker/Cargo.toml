@@ -1,0 +1,13 @@
+[package]
+name = "omicx-worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dotenvy.workspace = true
+omicx-runtime = { path = "../../crates/omicx-runtime" }
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "omicx-migrate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dotenvy.workspace = true
+omicx-runtime = { path = "../../crates/omicx-runtime" }
+tokio.workspace = true
+tracing.workspace = true

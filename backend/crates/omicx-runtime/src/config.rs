@@ -8,11 +8,16 @@ pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 const DEV_DEFAULT_BIND_ADDR: &str = "127.0.0.1:8080";
 const DEV_DEFAULT_CORS_ORIGINS: &[&str] = &[
-    "http://localhost:5173",
+    "https://localhost:5173",
+    "https://127.0.0.1:5173",
     "http://localhost:5174",
-    "http://127.0.0.1:5173",
     "http://127.0.0.1:5174",
 ];
+const DEV_DEFAULT_PUBLIC_URL: &str = "https://localhost:5173";
+const DEV_DEFAULT_EMAIL_SMTP_URL: &str = "smtp://127.0.0.1:1025";
+const DEV_DEFAULT_EMAIL_FROM: &str = "OMICX <no-reply@omicx.local>";
+const DEV_DEFAULT_SESSION_IDLE_SECONDS: u64 = 30 * 60;
+const DEV_DEFAULT_SESSION_ABSOLUTE_SECONDS: u64 = 12 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Environment {
@@ -98,30 +103,27 @@ fn parse_u32(
     u32::try_from(value).map_err(|_| invalid(key, "value is too large"))
 }
 
-fn validate_postgres_url(raw: &str) -> Result<String, ConfigError> {
-    let parsed = Url::parse(raw).map_err(|_| {
-        invalid(
-            "DATABASE_URL",
-            "expected a valid postgres:// or postgresql:// URL",
-        )
-    })?;
+fn validate_postgres_url_named(raw: &str, name: &'static str) -> Result<String, ConfigError> {
+    let parsed = Url::parse(raw)
+        .map_err(|_| invalid(name, "expected a valid postgres:// or postgresql:// URL"))?;
 
     if !matches!(parsed.scheme(), "postgres" | "postgresql") {
-        return Err(invalid(
-            "DATABASE_URL",
-            "expected a postgres:// or postgresql:// URL",
-        ));
+        return Err(invalid(name, "expected a postgres:// or postgresql:// URL"));
     }
 
     if parsed.host_str().is_none() {
-        return Err(invalid("DATABASE_URL", "URL must include a host"));
+        return Err(invalid(name, "URL must include a host"));
     }
 
     if parsed.path().trim_matches('/').is_empty() {
-        return Err(invalid("DATABASE_URL", "URL must include a database name"));
+        return Err(invalid(name, "URL must include a database name"));
     }
 
     Ok(raw.to_owned())
+}
+
+fn validate_postgres_url(raw: &str) -> Result<String, ConfigError> {
+    validate_postgres_url_named(raw, "DATABASE_URL")
 }
 
 fn validate_redis_url(raw: &str) -> Result<String, ConfigError> {
@@ -203,6 +205,93 @@ fn parse_cors_origins(raw: &str) -> Result<Vec<String>, ConfigError> {
     Ok(origins)
 }
 
+fn validate_public_url(raw: &str) -> Result<String, ConfigError> {
+    let parsed = Url::parse(raw).map_err(|_| {
+        invalid(
+            "APP_PUBLIC_URL",
+            "expected a valid http:// or https:// origin",
+        )
+    })?;
+
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.path() != "/"
+    {
+        return Err(invalid(
+            "APP_PUBLIC_URL",
+            "expected an origin without credentials, paths, queries, or fragments",
+        ));
+    }
+
+    let origin = parsed.origin().ascii_serialization();
+    if origin == "null" {
+        return Err(invalid(
+            "APP_PUBLIC_URL",
+            "expected a valid http:// or https:// origin",
+        ));
+    }
+
+    Ok(origin)
+}
+
+fn validate_smtp_url(raw: &str, environment: Environment) -> Result<String, ConfigError> {
+    let parsed = Url::parse(raw)
+        .map_err(|_| invalid("EMAIL_SMTP_URL", "expected a valid smtp:// or smtps:// URL"))?;
+
+    if !matches!(parsed.scheme(), "smtp" | "smtps") {
+        return Err(invalid(
+            "EMAIL_SMTP_URL",
+            "expected a valid smtp:// or smtps:// URL",
+        ));
+    }
+
+    if parsed.host_str().is_none() {
+        return Err(invalid("EMAIL_SMTP_URL", "URL must include a host"));
+    }
+
+    if parsed.fragment().is_some() {
+        return Err(invalid("EMAIL_SMTP_URL", "URL must not include a fragment"));
+    }
+
+    if environment == Environment::Production {
+        let tls_required = parsed
+            .query_pairs()
+            .any(|(key, value)| key == "tls" && value == "required");
+        let implicit_tls = parsed.scheme() == "smtps";
+        let unsupported_query = parsed
+            .query_pairs()
+            .any(|(key, value)| key != "tls" || (value != "required" && value != "opportunistic"));
+        if unsupported_query || (!implicit_tls && !tls_required) {
+            return Err(invalid(
+                "EMAIL_SMTP_URL",
+                "production SMTP requires smtps:// or smtp:// with tls=required",
+            ));
+        }
+    }
+
+    Ok(raw.to_owned())
+}
+
+fn validate_email_from(raw: &str) -> Result<String, ConfigError> {
+    let value = raw.trim();
+
+    if value.len() > 320
+        || !value.contains('@')
+        || value.bytes().any(|byte| byte.is_ascii_control())
+    {
+        return Err(invalid(
+            "EMAIL_FROM",
+            "expected a sender identity containing an email address",
+        ));
+    }
+
+    Ok(value.to_owned())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoggingConfig {
     pub environment: Environment,
@@ -270,11 +359,27 @@ impl fmt::Debug for DatabaseConfig {
 
 impl DatabaseConfig {
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(&|key| std::env::var(key).ok())
+        Self::from_env_named("DATABASE_URL")
+    }
+
+    pub fn from_env_named(url_key: &'static str) -> Result<Self, ConfigError> {
+        Self::from_lookup_named(&|key| std::env::var(key).ok(), url_key)
     }
 
     pub fn from_lookup(lookup: EnvLookup<'_>) -> Result<Self, ConfigError> {
-        let url = validate_postgres_url(&required(lookup, "DATABASE_URL")?)?;
+        Self::from_lookup_named(lookup, "DATABASE_URL")
+    }
+
+    fn from_lookup_named(
+        lookup: EnvLookup<'_>,
+        url_key: &'static str,
+    ) -> Result<Self, ConfigError> {
+        let raw_url = required(lookup, url_key)?;
+        let url = if url_key == "DATABASE_URL" {
+            validate_postgres_url(&raw_url)?
+        } else {
+            validate_postgres_url_named(&raw_url, url_key)?
+        };
         let max_connections = parse_u32(lookup, "DATABASE_MAX_CONNECTIONS", 10, 1)?;
         let connect_timeout_seconds =
             parse_u64(lookup, "DATABASE_CONNECT_TIMEOUT_SECONDS", Some(5), 1)?;
@@ -320,6 +425,61 @@ impl CacheConfig {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct EmailConfig {
+    pub smtp_url: String,
+    pub from: String,
+    pub timeout_seconds: u64,
+}
+
+impl fmt::Debug for EmailConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EmailConfig")
+            .field("smtp_url", &"<redacted>")
+            .field("from", &self.from)
+            .field("timeout_seconds", &self.timeout_seconds)
+            .finish()
+    }
+}
+
+impl EmailConfig {
+    pub fn from_env(environment: Environment) -> Result<Self, ConfigError> {
+        Self::from_lookup(environment, &|key| std::env::var(key).ok())
+    }
+
+    pub fn from_lookup(
+        environment: Environment,
+        lookup: EnvLookup<'_>,
+    ) -> Result<Self, ConfigError> {
+        let smtp_url = match lookup_optional(lookup, "EMAIL_SMTP_URL") {
+            Some(value) => value,
+            None if environment == Environment::Production => {
+                return Err(ConfigError::Missing("EMAIL_SMTP_URL"));
+            }
+            None => DEV_DEFAULT_EMAIL_SMTP_URL.to_owned(),
+        };
+        let smtp_url = validate_smtp_url(&smtp_url, environment)?;
+
+        let from = match lookup_optional(lookup, "EMAIL_FROM") {
+            Some(value) => value,
+            None if environment == Environment::Production => {
+                return Err(ConfigError::Missing("EMAIL_FROM"));
+            }
+            None => DEV_DEFAULT_EMAIL_FROM.to_owned(),
+        };
+        let from = validate_email_from(&from)?;
+
+        let timeout_seconds = parse_u64(lookup, "EMAIL_SMTP_TIMEOUT_SECONDS", Some(10), 1)?;
+
+        Ok(Self {
+            smtp_url,
+            from,
+            timeout_seconds,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeConfig {
     pub logging: LoggingConfig,
@@ -354,6 +514,10 @@ pub struct ApiConfig {
     pub bind_addr: SocketAddr,
     pub cors_allowed_origins: Vec<String>,
     pub request_timeout_seconds: u64,
+    pub public_url: String,
+    pub session_idle_timeout_seconds: u64,
+    pub session_absolute_timeout_seconds: u64,
+    pub email: EmailConfig,
 }
 
 impl ApiConfig {
@@ -386,11 +550,57 @@ impl ApiConfig {
 
         let request_timeout_seconds = parse_u64(lookup, "REQUEST_TIMEOUT_SECONDS", Some(30), 1)?;
 
+        let production = runtime.logging.environment == Environment::Production;
+        let public_url = match lookup_optional(lookup, "APP_PUBLIC_URL") {
+            Some(raw) => validate_public_url(&raw)?,
+            None if production => return Err(ConfigError::Missing("APP_PUBLIC_URL")),
+            None => validate_public_url(DEV_DEFAULT_PUBLIC_URL)?,
+        };
+        if production && !public_url.starts_with("https://") {
+            return Err(invalid(
+                "APP_PUBLIC_URL",
+                "must use https:// when APP_ENV=production",
+            ));
+        }
+
+        let session_idle_timeout_seconds = if production {
+            parse_u64(lookup, "SESSION_IDLE_TIMEOUT_SECONDS", None, 60)?
+        } else {
+            parse_u64(
+                lookup,
+                "SESSION_IDLE_TIMEOUT_SECONDS",
+                Some(DEV_DEFAULT_SESSION_IDLE_SECONDS),
+                60,
+            )?
+        };
+        let session_absolute_timeout_seconds = if production {
+            parse_u64(lookup, "SESSION_ABSOLUTE_TIMEOUT_SECONDS", None, 60)?
+        } else {
+            parse_u64(
+                lookup,
+                "SESSION_ABSOLUTE_TIMEOUT_SECONDS",
+                Some(DEV_DEFAULT_SESSION_ABSOLUTE_SECONDS),
+                60,
+            )?
+        };
+        if session_idle_timeout_seconds >= session_absolute_timeout_seconds {
+            return Err(invalid(
+                "SESSION_IDLE_TIMEOUT_SECONDS",
+                "must be less than SESSION_ABSOLUTE_TIMEOUT_SECONDS",
+            ));
+        }
+
+        let email = EmailConfig::from_lookup(runtime.logging.environment, lookup)?;
+
         Ok(Self {
             runtime,
             bind_addr,
             cors_allowed_origins,
             request_timeout_seconds,
+            public_url,
+            session_idle_timeout_seconds,
+            session_absolute_timeout_seconds,
+            email,
         })
     }
 }
@@ -432,15 +642,42 @@ mod tests {
         assert_eq!(config.request_timeout_seconds, 30);
         assert_eq!(config.runtime.shutdown_grace_seconds, 10);
         assert_eq!(config.cors_allowed_origins.len(), 4);
+        assert_eq!(config.public_url, "https://localhost:5173");
+        assert_eq!(config.session_idle_timeout_seconds, 1_800);
+        assert_eq!(config.session_absolute_timeout_seconds, 43_200);
+        assert_eq!(config.email.smtp_url, "smtp://127.0.0.1:1025");
+        assert_eq!(config.email.timeout_seconds, 10);
 
         let debug = format!("{config:?}");
         assert!(!debug.contains("super_secret_db_password"));
         assert!(!debug.contains("super_secret_redis_password"));
         assert!(debug.contains("<redacted>"));
+
+        let config = parse_api(&[(
+            "EMAIL_SMTP_URL",
+            "smtps://user:smtp_secret_password@smtp.example.test:465",
+        )])
+        .expect("valid development SMTP configuration");
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("smtp_secret_password"));
+        assert!(debug.contains("<redacted>"));
+    }
+
+    fn production_overrides() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("APP_ENV", "production"),
+            ("API_BIND_ADDR", "0.0.0.0:8080"),
+            ("CORS_ALLOWED_ORIGINS", "https://app.omicx.example"),
+            ("APP_PUBLIC_URL", "https://app.omicx.example"),
+            ("SESSION_IDLE_TIMEOUT_SECONDS", "1200"),
+            ("SESSION_ABSOLUTE_TIMEOUT_SECONDS", "28800"),
+            ("EMAIL_SMTP_URL", "smtps://smtp.example.test:465"),
+            ("EMAIL_FROM", "OMICX <no-reply@omicx.example>"),
+        ]
     }
 
     #[test]
-    fn production_requires_explicit_bind_and_cors_and_json_logs() {
+    fn production_requires_explicit_bind_cors_public_url_sessions_email_and_json_logs() {
         let error = parse_api(&[("APP_ENV", "production")]).unwrap_err();
         assert_eq!(error, ConfigError::Missing("API_BIND_ADDR"));
 
@@ -452,9 +689,46 @@ mod tests {
             ("APP_ENV", "production"),
             ("API_BIND_ADDR", "0.0.0.0:8080"),
             ("CORS_ALLOWED_ORIGINS", "https://app.omicx.example"),
-            ("LOG_FORMAT", "pretty"),
         ])
         .unwrap_err();
+        assert_eq!(error, ConfigError::Missing("APP_PUBLIC_URL"));
+
+        let error = parse_api(&[
+            ("APP_ENV", "production"),
+            ("API_BIND_ADDR", "0.0.0.0:8080"),
+            ("CORS_ALLOWED_ORIGINS", "https://app.omicx.example"),
+            ("APP_PUBLIC_URL", "https://app.omicx.example"),
+        ])
+        .unwrap_err();
+        assert_eq!(error, ConfigError::Missing("SESSION_IDLE_TIMEOUT_SECONDS"));
+
+        let error = parse_api(&[
+            ("APP_ENV", "production"),
+            ("API_BIND_ADDR", "0.0.0.0:8080"),
+            ("CORS_ALLOWED_ORIGINS", "https://app.omicx.example"),
+            ("APP_PUBLIC_URL", "https://app.omicx.example"),
+            ("SESSION_IDLE_TIMEOUT_SECONDS", "1200"),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            error,
+            ConfigError::Missing("SESSION_ABSOLUTE_TIMEOUT_SECONDS")
+        );
+
+        let error = parse_api(&[
+            ("APP_ENV", "production"),
+            ("API_BIND_ADDR", "0.0.0.0:8080"),
+            ("CORS_ALLOWED_ORIGINS", "https://app.omicx.example"),
+            ("APP_PUBLIC_URL", "https://app.omicx.example"),
+            ("SESSION_IDLE_TIMEOUT_SECONDS", "1200"),
+            ("SESSION_ABSOLUTE_TIMEOUT_SECONDS", "28800"),
+        ])
+        .unwrap_err();
+        assert_eq!(error, ConfigError::Missing("EMAIL_SMTP_URL"));
+
+        let mut overrides = production_overrides();
+        overrides.push(("LOG_FORMAT", "pretty"));
+        let error = parse_api(&overrides).unwrap_err();
         assert!(matches!(
             error,
             ConfigError::Invalid {
@@ -463,17 +737,64 @@ mod tests {
             }
         ));
 
-        let config = parse_api(&[
-            ("APP_ENV", "production"),
-            ("API_BIND_ADDR", "0.0.0.0:8080"),
-            ("CORS_ALLOWED_ORIGINS", "https://app.omicx.example"),
-        ])
-        .expect("valid production configuration");
+        let config = parse_api(&production_overrides()).expect("valid production configuration");
         assert_eq!(config.runtime.logging.format, LogFormat::Json);
         assert_eq!(
             config.cors_allowed_origins,
             vec!["https://app.omicx.example"]
         );
+        assert_eq!(config.public_url, "https://app.omicx.example");
+        assert_eq!(config.session_idle_timeout_seconds, 1200);
+        assert_eq!(config.session_absolute_timeout_seconds, 28800);
+        assert_eq!(config.email.from, "OMICX <no-reply@omicx.example>");
+
+        let mut starttls = production_overrides();
+        starttls.retain(|(key, _)| *key != "EMAIL_SMTP_URL");
+        starttls.push((
+            "EMAIL_SMTP_URL",
+            "smtp://user:starttls_secret@smtp.example.test:587?tls=required",
+        ));
+        let config = parse_api(&starttls).expect("STARTTLS-required SMTP should be accepted");
+        assert!(!format!("{config:?}").contains("starttls_secret"));
+    }
+
+    #[test]
+    fn production_rejects_plaintext_smtp_insecure_public_url_and_invalid_session_order() {
+        let mut overrides = production_overrides();
+        overrides.retain(|(key, _)| *key != "EMAIL_SMTP_URL");
+        overrides.push(("EMAIL_SMTP_URL", "smtp://smtp.example.test:25"));
+        let error = parse_api(&overrides).unwrap_err();
+        assert!(matches!(
+            error,
+            ConfigError::Invalid {
+                name: "EMAIL_SMTP_URL",
+                ..
+            }
+        ));
+
+        let mut overrides = production_overrides();
+        overrides.retain(|(key, _)| *key != "APP_PUBLIC_URL");
+        overrides.push(("APP_PUBLIC_URL", "http://app.omicx.example"));
+        let error = parse_api(&overrides).unwrap_err();
+        assert!(matches!(
+            error,
+            ConfigError::Invalid {
+                name: "APP_PUBLIC_URL",
+                ..
+            }
+        ));
+
+        let mut overrides = production_overrides();
+        overrides.retain(|(key, _)| *key != "SESSION_IDLE_TIMEOUT_SECONDS");
+        overrides.push(("SESSION_IDLE_TIMEOUT_SECONDS", "28800"));
+        let error = parse_api(&overrides).unwrap_err();
+        assert!(matches!(
+            error,
+            ConfigError::Invalid {
+                name: "SESSION_IDLE_TIMEOUT_SECONDS",
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# OMICX Step 01 local development infrastructure.
+# OMICX Step 02 local development infrastructure.
 # Development-only credentials. Never use these credentials in production.
 # Host ports are bound to loopback and intentionally avoid 5432/6379 so unrelated
 # local containers are never disturbed. Redis uses 55433 because this Windows host
@@ -18,6 +18,7 @@ services:
       - "127.0.0.1:55432:5432"
     volumes:
       - omicx_postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U omicx -d omicx"]
       interval: 5s
@@ -36,6 +37,20 @@ services:
       - omicx_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      TZ: UTC
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
       interval: 5s
       timeout: 5s
       retries: 12

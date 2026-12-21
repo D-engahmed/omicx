@@ -1,12 +1,23 @@
+pub mod auth;
+pub mod crypto;
+pub mod email;
+pub mod error;
+pub mod identity;
+pub mod memberships;
+pub mod organizations;
+pub mod rate_limit;
+
 use std::any::Any;
 use std::future::{Future, IntoFuture};
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use omicx_runtime::cache::Cache;
 use omicx_runtime::database;
@@ -15,8 +26,17 @@ use sqlx::PgPool;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer, ExposeHeaders};
 use tower_http::set_header::SetResponseHeaderLayer;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
+
+pub use error::{ApiError, ErrorBody, ErrorResponse};
+
+use crate::auth::SecurityConfig;
+use crate::auth::handlers as auth_handlers;
+use crate::auth::middleware as auth_middleware;
+use crate::email::EmailSender;
+use crate::identity::password::PasswordService;
 
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
 pub const CORRELATION_ID_HEADER: &str = "x-correlation-id";
@@ -26,6 +46,9 @@ pub struct AppState {
     pub database: PgPool,
     pub cache: Cache,
     pub request_timeout: Duration,
+    pub security: Arc<SecurityConfig>,
+    pub email_sender: Arc<dyn EmailSender>,
+    pub password_service: PasswordService,
 }
 
 #[derive(Clone, Debug)]
@@ -51,40 +74,67 @@ pub struct ReadyResponse {
     pub checks: ReadinessChecks,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-pub struct ErrorBody {
-    pub code: String,
-    pub message: String,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct ErrorResponse {
-    pub error: ErrorBody,
-}
-
-impl ErrorResponse {
-    pub fn new(code: &str, message: &str) -> Self {
-        Self {
-            error: ErrorBody {
-                code: code.to_owned(),
-                message: message.to_owned(),
-            },
-        }
-    }
-}
-
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "OMICX API",
         version = "0.1.0",
-        description = "Step 01 foundation API. Only health and OpenAPI endpoints are implemented in this milestone.",
+        description = "OMICX API. Step 02 implements identity, authentication, server-managed sessions, password recovery, and initial BPO Organization bootstrap.",
         license(name = "UNLICENSED")
     ),
-    paths(health_live, health_ready),
-    components(schemas(LiveResponse, ReadyResponse, ReadinessChecks, ErrorResponse, ErrorBody))
+    paths(
+        health_live,
+        health_ready,
+        crate::auth::handlers::register,
+        crate::auth::handlers::verify_email,
+        crate::auth::handlers::resend_verification,
+        crate::auth::handlers::login,
+        crate::auth::handlers::logout,
+        crate::auth::handlers::me,
+        crate::auth::handlers::forgot_password,
+        crate::auth::handlers::reset_password,
+        crate::organizations::create_organization
+    ),
+    components(schemas(
+        LiveResponse,
+        ReadyResponse,
+        ReadinessChecks,
+        ErrorResponse,
+        ErrorBody,
+        crate::auth::RegisterRequest,
+        crate::auth::VerifyEmailRequest,
+        crate::auth::ResendVerificationRequest,
+        crate::auth::LoginRequest,
+        crate::auth::ForgotPasswordRequest,
+        crate::auth::ResetPasswordRequest,
+        crate::auth::StatusResponse,
+        crate::auth::AcceptedResponse,
+        crate::auth::AccountSummary,
+        crate::auth::MeResponse,
+        crate::memberships::MembershipSummary,
+        crate::memberships::MembershipRole,
+        crate::memberships::MembershipState,
+        crate::organizations::OrganizationSummary,
+        crate::organizations::CreateOrganizationRequest,
+        crate::organizations::OrganizationBootstrapResponse
+    ))
 )]
 pub struct ApiDoc;
+
+/// Returns the OpenAPI document plus the cookie authentication scheme used by
+/// protected dashboard endpoints.
+pub fn openapi_document() -> utoipa::openapi::OpenApi {
+    let mut document = ApiDoc::openapi();
+    if let Some(components) = document.components.as_mut() {
+        components.add_security_scheme(
+            "cookieAuth",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(
+                crate::auth::SESSION_COOKIE_NAME,
+            ))),
+        );
+    }
+    document
+}
 
 #[utoipa::path(
     get,
@@ -132,7 +182,7 @@ pub async fn health_ready(State(state): State<AppState>) -> (StatusCode, Json<Re
 }
 
 pub async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
-    Json(ApiDoc::openapi())
+    Json(openapi_document())
 }
 
 pub async fn not_found() -> Response {
@@ -283,15 +333,53 @@ fn security_header_layer(
 }
 
 pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router {
+    let public_api = Router::new()
+        .route("/api/v1/auth/register", post(auth_handlers::register))
+        .route(
+            "/api/v1/auth/verify-email",
+            post(auth_handlers::verify_email),
+        )
+        .route(
+            "/api/v1/auth/resend-verification",
+            post(auth_handlers::resend_verification),
+        )
+        .route("/api/v1/auth/login", post(auth_handlers::login))
+        .route("/api/v1/auth/logout", post(auth_handlers::logout))
+        .route(
+            "/api/v1/auth/password/forgot",
+            post(auth_handlers::forgot_password),
+        )
+        .route(
+            "/api/v1/auth/password/reset",
+            post(auth_handlers::reset_password),
+        );
+
+    let protected_api = Router::new()
+        .route("/api/v1/me", get(auth_handlers::me))
+        .route(
+            "/api/v1/organizations",
+            post(organizations::create_organization),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware::require_auth,
+        ));
+
     Router::new()
         .route("/health/live", get(health_live))
         .route("/health/ready", get(health_ready))
         .route("/api/v1/openapi.json", get(openapi_json))
+        .merge(public_api)
+        .merge(protected_api)
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             request_timeout,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware::origin_validation,
         ))
         .layer(security_header_layer("x-content-type-options", "nosniff"))
         .layer(security_header_layer("x-frame-options", "DENY"))
@@ -321,7 +409,11 @@ pub async fn serve_with_shutdown(
 ) -> Result<(), std::io::Error> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
-    let graceful = axum::serve(listener, app).with_graceful_shutdown(async move {
+    let graceful = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
         let mut receiver = shutdown_rx;
         let _ = receiver.wait_for(|value| *value).await;
     });

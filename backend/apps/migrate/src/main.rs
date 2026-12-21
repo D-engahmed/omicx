@@ -20,7 +20,12 @@ async fn run() -> Result<(), RuntimeError> {
     dotenvy::dotenv().ok();
 
     let logging = LoggingConfig::from_env()?;
-    let database_config = DatabaseConfig::from_env()?;
+    let migration_key = if std::env::var_os("MIGRATION_DATABASE_URL").is_some() {
+        "MIGRATION_DATABASE_URL"
+    } else {
+        "DATABASE_URL"
+    };
+    let database_config = DatabaseConfig::from_env_named(migration_key)?;
     telemetry::init(logging.format)?;
 
     let pool = database::connect(&database_config).await?;

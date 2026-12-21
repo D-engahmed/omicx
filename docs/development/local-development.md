@@ -1,12 +1,13 @@
 # Local Development Guide
 
-This guide covers running the Step 01 foundation on a workstation. It assumes Windows PowerShell for examples, but the Rust, pnpm, Docker Compose, and HTTP commands are cross-platform.
+This guide covers running the Step 02 identity and organization milestone on a workstation. It assumes Windows PowerShell for examples, but the Rust, pnpm, Docker Compose, and HTTP commands are cross-platform.
 
 ## Prerequisites
 
 - Rust `1.100.1` installed with rustup. `backend/rust-toolchain.toml` selects `1.100.1` and includes `rustfmt` and `clippy`. The verified local host toolchain is `1.100.1-x86_64-pc-windows-msvc`.
 - Node.js `22.23.5` and pnpm `10.13.1` (`frontend/package.json` declares the pnpm version).
 - Docker with Compose v2+ (local verification used Docker Desktop with Compose v5).
+- A browser that can accept the Vite development certificate for `https://127.0.0.1:5173`.
 
 ## Local ports and isolation
 
@@ -14,11 +15,13 @@ This guide covers running the Step 01 foundation on a workstation. It assumes Wi
 | --- | --- | --- |
 | PostgreSQL `17.12` | `127.0.0.1:55432` | Maps to container port `5432`. Named volume `omicx_postgres_data`. |
 | Redis OSS `8.2.13` | `127.0.0.1:55433` | Maps to container port `6379`. Named volume `omicx_redis_data`. |
+| Mailpit SMTP | `127.0.0.1:1025` | Development email catcher used by the API. |
+| Mailpit web UI | `http://127.0.0.1:8025` | Inspect verification and password-reset messages. |
 | API | `127.0.0.1:8080` | Development default `API_BIND_ADDR`. |
-| Dashboard dev server | `127.0.0.1:5173` | Vite; `/health` and `/api` proxy to `127.0.0.1:8080`. |
-| Widget dev server | `127.0.0.1:5174` | Vite; no API calls in Step 01. |
-| Dashboard preview | `127.0.0.1:4173` | Built output preview. |
-| Widget preview | `127.0.0.1:4174` | Built output preview. |
+| Dashboard dev server | `https://127.0.0.1:5173` | Vite HTTPS; `/health` and `/api` proxy to `127.0.0.1:8080`. |
+| Widget dev server | `http://127.0.0.1:5174` | Vite; no API calls in this milestone. |
+| Dashboard preview | `https://127.0.0.1:4173` | Static build preview only; it has no API proxy. |
+| Widget preview | `http://127.0.0.1:4174` | Built output preview. |
 
 Important port decisions:
 
@@ -30,6 +33,7 @@ Important port decisions:
 
 - Host ports `5432` and `6379` may be used by unrelated local containers. OMICX Compose intentionally does not publish or bind those ports, and its project name is `omicx`. Never stop, remove, reconfigure, or otherwise interfere with unrelated `docker-*` containers. Manage only the OMICX project with the explicit Compose file below.
 - All published ports bind to loopback (`127.0.0.1`), not `0.0.0.0`.
+- The dashboard uses HTTPS locally because the session cookie is `__Host-` and `Secure`. Do not replace it with an HTTP development URL or weaken the cookie.
 
 ## Environment configuration
 
@@ -48,17 +52,39 @@ Copy-Item .env.example .env
 | `RUST_LOG` | No | `info` | `tracing-subscriber` environment filter. |
 | `API_BIND_ADDR` | Production only | `127.0.0.1:8080` | API only. Required explicitly when `APP_ENV=production`. |
 | `REQUEST_TIMEOUT_SECONDS` | No | `30` | Positive integer; API request timeout; timeout response is JSON `408`. |
-| `CORS_ALLOWED_ORIGINS` | Production only | `http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174` | Comma-separated exact `http://` or `https://` origins. Required explicitly in production. Wildcards, credentials, paths, queries, and fragments are rejected. CORS credentials are disabled. |
+| `CORS_ALLOWED_ORIGINS` | Production only | `https://localhost:5173,https://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174` | Comma-separated exact `http://` or `https://` origins. Required explicitly in production. Wildcards, credentials, paths, queries, and fragments are rejected. CORS credentials are disabled. |
+| `APP_PUBLIC_URL` | Production only | `https://localhost:5173` in the typed config; `.env.example` uses `https://127.0.0.1:5173` | Dashboard origin used for verification and reset links and added to the trusted-origin set. Production requires `https://`. |
+| `SESSION_IDLE_TIMEOUT_SECONDS` | Production only | `1800` | Positive integer. Production requires an explicit value. Must be less than the absolute timeout. |
+| `SESSION_ABSOLUTE_TIMEOUT_SECONDS` | Production only | `43200` | Positive integer. Production requires an explicit value. Must be greater than the idle timeout. |
 | `SHUTDOWN_GRACE_SECONDS` | No | `10` | Positive integer; API server listener/request grace and PostgreSQL pool close bound for API and Worker. |
-| `DATABASE_URL` | Yes | `postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx` | `postgres://` or `postgresql://` URL with host and database name. Required for API, Worker, migrate, and integration tests. |
+| `DATABASE_URL` | Yes | `postgres://omicx_app:omicx_app_dev_password@127.0.0.1:55432/omicx` | Runtime PostgreSQL role. `omicx_app` is `NOBYPASSRLS` with narrow grants. Do not use the migration role for API/Worker request handling. |
+| `MIGRATION_DATABASE_URL` | Migration/tests | `postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx` | Migration/admin role used by `omicx-migrate` and integration-test setup. If omitted, the migration binary and tests fall back to `DATABASE_URL` for compatibility, but that fallback only works when the runtime URL is migration-capable. |
 | `DATABASE_MAX_CONNECTIONS` | No | `10` | Positive integer; SQLx pool maximum connections. |
 | `DATABASE_CONNECT_TIMEOUT_SECONDS` | No | `5` | Positive integer; SQLx pool acquire/connect timeout. |
-| `REDIS_URL` | Yes (configuration) | `redis://127.0.0.1:55433/0` | `redis://` or `rediss://` URL with host. Configuration is required, but a runtime Redis outage is non-fatal and reported as `degraded`. |
-| `REDIS_CONNECT_TIMEOUT_SECONDS` | No | `2` | Positive integer; bound for the cache `PING` health check. |
+| `REDIS_URL` | Yes (configuration) | `redis://127.0.0.1:55433/0` | `redis://` or `rediss://` URL with host. Runtime Redis outage is reported as `degraded`, but sensitive authentication and recovery requests fail closed with `503`. |
+| `REDIS_CONNECT_TIMEOUT_SECONDS` | No | `2` | Positive integer; bound for cache connection and health operations. |
+| `EMAIL_SMTP_URL` | Production only | `smtp://127.0.0.1:1025` | SMTP sender URL. Production requires `smtps://` or `smtp://` with `tls=required`. |
+| `EMAIL_FROM` | Production only | `OMICX <no-reply@omicx.local>` | Sender identity containing an email address. |
+| `EMAIL_SMTP_TIMEOUT_SECONDS` | No | `10` | Positive integer; bound for SMTP delivery. |
 
-Configuration errors name the offending variable (for example `missing required environment variable: DATABASE_URL`) and never echo secret values. `Debug` output for database and cache configuration redacts URLs as `<redacted>`.
+Configuration errors name the offending variable (for example `missing required environment variable: DATABASE_URL`) and never echo secret values. `Debug` output for database, cache, and SMTP configuration redacts URLs as `<redacted>`. Production startup fails rather than silently using development email or insecure SMTP settings.
 
-## Start PostgreSQL and Redis
+## Provision the runtime database role
+
+The migration role owns the schema. Application processes must connect as `omicx_app`.
+
+On a fresh PostgreSQL volume, Compose automatically runs `infrastructure/docker/postgres/init/001_app_role.sql`, which creates or repairs the development `omicx_app` login with the development password.
+
+Existing Step 01 volumes do **not** rerun init scripts. Provision the role once:
+
+```powershell
+Get-Content .\infrastructure\docker\postgres\init\001_app_role.sql -Raw |
+  docker compose -f infrastructure/docker/compose.yaml exec -T postgres psql -U omicx -d omicx -v ON_ERROR_STOP=1
+```
+
+Do not use broad Docker cleanup commands. If local Step 01 data is disposable, the alternative is `docker compose -f infrastructure/docker/compose.yaml down -v` followed by a fresh `up`; this deletes only the OMICX named volumes.
+
+## Start PostgreSQL, Redis, and Mailpit
 
 From the repository root:
 
@@ -72,27 +98,34 @@ The Compose file uses:
 
 - `postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325`
 - `redis:8.2.13-alpine@sha256:c2f846a0f0768d6b8049518442de3de14b71e07e12a1450fcb2573602ac0dcf3`
+- `axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721`
 
-PostgreSQL is initialized with UTF8/`C` locale and UTC; both services run health checks. Verify loopback bindings without touching other projects:
+PostgreSQL is initialized with UTF8/`C` locale and UTC; all services run health checks. Verify loopback bindings without touching other projects:
 
 ```powershell
 docker compose -f infrastructure/docker/compose.yaml port postgres 5432
 docker compose -f infrastructure/docker/compose.yaml port redis 6379
+docker compose -f infrastructure/docker/compose.yaml port mailpit 1025
+docker compose -f infrastructure/docker/compose.yaml port mailpit 8025
 ```
 
-Expected output is `127.0.0.1:55432` and `127.0.0.1:55433`.
+Expected outputs are `127.0.0.1:55432`, `127.0.0.1:55433`, `127.0.0.1:1025`, and `127.0.0.1:8025`.
+
+Open `http://127.0.0.1:8025` to inspect captured verification and reset emails. Messages are development-only and are not a durable mailbox.
 
 ## Apply migrations explicitly
 
 ```powershell
 Set-Location backend
+$env:MIGRATION_DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx'
 cargo run -p omicx-migrate
 ```
 
 `omicx-migrate` is the dedicated migration process. It uses embedded SQLx migrations from `backend/migrations`, applies them, and exits. API and Worker startup never apply migrations.
 
+- Migration `0002_identity_organizations.sql` creates the identity tables, RLS policies, security-definer functions, and `omicx_app` grants.
 - Applied migrations are idempotent; rerunning the binary on an up-to-date database exits successfully.
-- Do not edit an applied migration in place; add a new numbered migration such as `0002_...sql`.
+- Do not edit an applied migration in place; add a new numbered migration such as `0003_...sql`.
 - Because SQLx embeds migration files at compile time, rebuild the migrate binary after changing migration files.
 
 ## Run the API
@@ -106,7 +139,9 @@ cargo run -p omicx-api
 Expected startup behavior:
 
 - Fails non-zero with safe output when configuration is invalid or PostgreSQL is unavailable.
+- Uses `DATABASE_URL` (`omicx_app`) for request handling.
 - Logs a warning and continues when Redis is unavailable; PostgreSQL is still ready.
+- Serves authentication and recovery endpoints, but those endpoints return a safe `503` while Redis is unavailable. They never bypass rate limits.
 - Binds `127.0.0.1:8080` in development and serves until Ctrl+C (or SIGTERM on Unix).
 - Closes the PostgreSQL pool within `SHUTDOWN_GRACE_SECONDS` after shutdown starts.
 
@@ -123,7 +158,7 @@ Expected:
 - `/health/live`: HTTP `200`, `{"status":"ok"}`.
 - `/health/ready`: HTTP `200` with `status: "ready"` and `checks.database: "ok"` when PostgreSQL is reachable. `checks.cache` is `"ok"` or `"degraded"`; Redis degradation alone does not change the HTTP status.
 - If PostgreSQL becomes unavailable, `/health/ready` returns HTTP `503`, `status: "unavailable"`, `checks.database: "unavailable"`, and still reports `checks.cache` independently.
-- No response or log entry contains database passwords, Redis passwords, or connection URLs.
+- No response or log entry contains database passwords, Redis passwords, SMTP credentials, session tokens, or reset tokens.
 
 ## Run the Worker
 
@@ -133,9 +168,9 @@ From `backend/`:
 cargo run -p omicx-worker
 ```
 
-The Worker connects to PostgreSQL, verifies it, performs a bounded Redis health check, logs `worker dependency health` and readiness, and waits for a shutdown signal. PostgreSQL failure exits non-zero; Redis failure reports `cache = "degraded"` and continues. There is no business job loop in Step 01.
+The Worker connects to PostgreSQL, verifies it, performs a bounded Redis health check, logs `worker dependency health` and readiness, and waits for a shutdown signal. PostgreSQL failure exits non-zero; Redis failure reports `cache = "degraded"` and continues. There is no business job loop in Step 02.
 
-## Run the frontends
+## Run the dashboard and widget
 
 From `frontend/`:
 
@@ -146,7 +181,18 @@ pnpm dev:dashboard
 pnpm dev:widget
 ```
 
-Open `http://127.0.0.1:5173` for the English staff dashboard shell and `http://127.0.0.1:5174` for the Website Chat widget shell. The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. Language selection is in-memory for Step 01 and resets to English on reload; there is no tenant, visitor identity, or conversation persistence yet.
+Open `https://127.0.0.1:5173` for the dashboard and `http://127.0.0.1:5174` for the Website Chat widget. The dashboard uses a self-signed Vite certificate; accept the browser warning for local development. If the browser refuses the certificate, do not switch the API to insecure cookies—fix the local certificate acceptance instead.
+
+The dashboard flow is real and English-only:
+
+1. Create an account at `/register`.
+2. Open the captured verification email in Mailpit and use its link.
+3. Sign in at `/login`.
+4. Create the initial BPO Organization at `/onboarding`.
+5. View the real account and Organization data at `/dashboard`.
+6. Use `/forgot-password` and `/reset-password` to exercise recovery.
+
+The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. Its language selection remains in-memory and resets on reload; widget behavior is unchanged in Step 02.
 
 Production-style local builds:
 
@@ -156,7 +202,7 @@ pnpm --filter @omicx/dashboard preview
 pnpm --filter @omicx/widget preview
 ```
 
-The dashboard is English-only and displays no fake product data; neither app calls the API in Step 01. The dashboard exposes a link to `/api/v1/openapi.json`, which the Vite dev server proxies to the local API.
+The dashboard preview at `https://127.0.0.1:4173` is a static build smoke check. It has no API proxy, so use the Vite development server for the full authentication flow. The widget preview remains a UI smoke check.
 
 Regenerate OpenAPI artifacts after changing backend API contracts:
 
@@ -173,10 +219,11 @@ The frontend generator is `swagger-typescript-api` because TypeScript 7.1 remove
 
 ## Verification commands
 
-From `backend/` with PostgreSQL and Redis running:
+From `backend/` with PostgreSQL, Redis, and the provisioned runtime role available:
 
 ```powershell
-$env:DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx'
+$env:DATABASE_URL = 'postgres://omicx_app:omicx_app_dev_password@127.0.0.1:55432/omicx'
+$env:MIGRATION_DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx'
 $env:REDIS_URL = 'redis://127.0.0.1:55433/0'
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -211,3 +258,11 @@ docker compose -f infrastructure/docker/compose.yaml down -v
 ```
 
 Never use broad cleanup commands that remove unrelated containers, volumes, or networks. When Docker reports a port conflict, inspect only the conflicting listener and the OMICX project; do not stop unrelated `docker-*` containers.
+
+## Troubleshooting
+
+- **`password authentication failed for user "omicx_app"`**: the role was not provisioned. Run the provisioning command above or recreate only the OMICX volume.
+- **`permission denied for table ...`**: the runtime URL is probably using the migration role or the migration grants were not applied. Run `omicx-migrate` with `MIGRATION_DATABASE_URL` and confirm `DATABASE_URL` uses `omicx_app`.
+- **Browser does not store the session cookie**: use the HTTPS dashboard URL. `__Host-` cookies require `Secure`, `Path=/`, and no `Domain`; local HTTP cannot satisfy those rules.
+- **Verification email is missing**: check Mailpit at `http://127.0.0.1:8025` and the API logs. Do not inspect or copy tokens into logs or issue reports.
+- **Authentication returns `503` while `/health/ready` is `200`**: Redis is degraded. Restore Redis; do not disable rate limiting to work around the outage.

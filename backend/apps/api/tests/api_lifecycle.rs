@@ -1,34 +1,17 @@
+mod support;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-use omicx_api::{AppState, build_router, serve_with_shutdown};
-use omicx_runtime::cache::Cache;
-use omicx_runtime::config::CacheConfig;
-use sqlx::postgres::PgPoolOptions;
+use omicx_api::serve_with_shutdown;
 use tokio::net::TcpListener;
+
+use support::{test_router, unreachable_cache, unreachable_pool};
 
 #[tokio::test]
 async fn api_serves_requests_and_shuts_down_when_signal_resolves() {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(Duration::from_millis(250))
-        .connect_lazy("postgres://omicx:unused@127.0.0.1:1/omicx")
-        .expect("lazy test pool URL should be valid");
-    let cache = Cache::new(&CacheConfig {
-        url: "redis://127.0.0.1:1/0".to_owned(),
-        connect_timeout_seconds: 1,
-    })
-    .expect("valid Redis URL should construct a client");
-
-    let app = build_router(
-        AppState {
-            database: pool,
-            cache,
-            request_timeout: Duration::from_secs(2),
-        },
-        &[],
-    );
+    let app = test_router(unreachable_pool(), unreachable_cache());
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

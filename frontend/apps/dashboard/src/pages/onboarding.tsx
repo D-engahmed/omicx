@@ -24,6 +24,9 @@ export function OnboardingPage() {
     return <Navigate to="/dashboard" replace />;
   }
 
+  const account = state.account;
+  const initial = account?.email.trim().slice(0, 1).toUpperCase() || 'O';
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
@@ -53,37 +56,78 @@ export function OnboardingPage() {
   }
 
   return (
-    <AuthCard
-      eyebrow="Organization setup"
-      title="Create your BPO organization"
-      description="Your verified account is ready. Name the organization your team will use in OMICX."
-    >
-      <Notice tone="info">
-        Signed in as <strong>{state.account?.email}</strong>. You will become the organization
-        owner.
-      </Notice>
-      <form className="form" onSubmit={(event) => void handleSubmit(event)} noValidate>
-        <FormError message={formError} />
-        <div className="field">
-          <label htmlFor="organization-name">Organization name</label>
-          <input
-            id="organization-name"
-            type="text"
-            name="organizationName"
-            autoComplete="organization"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            aria-invalid={nameError !== null}
-            maxLength={120}
-            disabled={submitting}
-          />
-          <small>Use 2 to 120 characters. You can refine the workspace later.</small>
-          <FieldError message={nameError} />
+    <div className="onboarding-page">
+      <AuthCard
+        eyebrow="Organization setup"
+        title="Create your BPO organization"
+        description="Your verified account is ready. Name the organization your team will use in OMICX."
+      >
+        <ol className="onboarding-progress" aria-label="Workspace setup progress">
+          <li className="progress-step" data-state="complete">
+            <span className="progress-index" aria-hidden="true">
+              ✓
+            </span>
+            <span>Account</span>
+          </li>
+          <li className="progress-step" data-state="current" aria-current="step">
+            <span className="progress-index" aria-hidden="true">
+              2
+            </span>
+            <span>Organization</span>
+          </li>
+          <li className="progress-step">
+            <span className="progress-index" aria-hidden="true">
+              3
+            </span>
+            <span>Workspace</span>
+          </li>
+        </ol>
+
+        <div className="identity-summary">
+          <span className="avatar avatar-large" aria-hidden="true">
+            {initial}
+          </span>
+          <div className="identity-summary-copy">
+            <span>Signed in as</span>
+            <strong>{account?.email}</strong>
+          </div>
+          <span className="value-pill value-pill-success">Owner</span>
         </div>
-        <button className="button button-primary" type="submit" disabled={submitting}>
-          {submitting ? 'Creating organization…' : 'Create organization'}
-        </button>
-      </form>
-    </AuthCard>
+
+        <Notice tone="info">
+          Your account is verified. Creating this organization also makes you its owner.
+        </Notice>
+
+        <form className="form" onSubmit={(event) => void handleSubmit(event)} noValidate>
+          <FormError message={formError} />
+          <div className="field">
+            <label htmlFor="organization-name">Organization name</label>
+            <input
+              id="organization-name"
+              type="text"
+              name="organizationName"
+              autoComplete="organization"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              aria-invalid={nameError !== null}
+              aria-describedby={
+                nameError !== null
+                  ? 'organization-name-hint organization-name-error'
+                  : 'organization-name-hint'
+              }
+              maxLength={120}
+              disabled={submitting}
+            />
+            <small id="organization-name-hint">
+              Choose a name your team will recognize. Use 2 to 120 characters.
+            </small>
+            <FieldError id="organization-name-error" message={nameError} />
+          </div>
+          <button className="button button-primary" type="submit" disabled={submitting}>
+            {submitting ? 'Creating organization…' : 'Create organization'}
+          </button>
+        </form>
+      </AuthCard>
+    </div>
   );
 }

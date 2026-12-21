@@ -1,18 +1,101 @@
 import { API_ROUTES } from '@omicx/api-client';
 import { FOUNDATION_STAGE, PRODUCT_NAME } from '@omicx/shared';
 import { useState } from 'react';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router';
+import {
+  isRouteErrorResponse,
+  Link,
+  Navigate,
+  Outlet,
+  useNavigate,
+  useRouteError,
+} from 'react-router';
 import { useAuth } from './auth';
+import { AuthCard, Brand, LoadingScreen } from './components';
 import { describeError } from './validation';
 
-export function AppLayout() {
+const assurances = [
+  'Verified accounts with email confirmation',
+  'Server-managed sessions with revocable access',
+  'A dedicated BPO workspace with clear ownership',
+];
+
+export function BootScreen({ message }: { message: string }) {
+  return (
+    <div className="boot-screen">
+      <div className="brand boot-brand">
+        <Brand />
+      </div>
+      <LoadingScreen message={message} />
+    </div>
+  );
+}
+
+export function AuthLayout() {
+  return (
+    <div className="auth-shell">
+      <aside className="auth-aside" aria-label="About OMICX">
+        <div className="auth-aside-inner">
+          <div className="brand brand-on-dark">
+            <Brand />
+          </div>
+
+          <div className="auth-aside-copy">
+            <p className="auth-aside-kicker">Identity &amp; workspace access</p>
+            <p className="auth-aside-title">A secure front door to your BPO workspace.</p>
+            <p className="auth-aside-text">
+              Confirm who you are, protect every session, and start with a workspace your team can
+              trust.
+            </p>
+          </div>
+
+          <ul className="auth-assurances">
+            {assurances.map((assurance) => (
+              <li key={assurance}>
+                <span className="assurance-check" aria-hidden="true">
+                  ✓
+                </span>
+                <span>{assurance}</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="auth-aside-foot">
+            <span className="stage-pill">{FOUNDATION_STAGE}</span>
+          </div>
+        </div>
+      </aside>
+
+      <main className="auth-main">
+        <div className="auth-main-inner">
+          <div className="brand auth-mobile-brand">
+            <Brand />
+          </div>
+          <Outlet />
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export function RequireAuthenticated() {
+  const { state } = useAuth();
+
+  if (state.status === 'loading') {
+    return <BootScreen message="Restoring your session…" />;
+  }
+  if (state.status === 'anonymous') {
+    return <Navigate to="/login" replace />;
+  }
+  return <Outlet />;
+}
+
+export function WorkspaceLayout() {
   const { state, signOut } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
-
-  const isDashboardRoute = location.pathname === '/dashboard';
+  const account = state.status === 'authenticated' ? state.account : null;
+  const initial = account?.email.trim().slice(0, 1).toUpperCase() || 'O';
 
   async function handleSignOut() {
     setLogoutError(null);
@@ -28,16 +111,19 @@ export function AppLayout() {
   }
 
   return (
-    <div className={`app-shell${isDashboardRoute ? ' app-shell-dashboard' : ''}`}>
+    <div className="workspace-shell">
       <header className="topbar">
-        <Link className="brand" to="/">
-          {PRODUCT_NAME}
+        <Link className="brand" to="/" aria-label={`${PRODUCT_NAME} dashboard home`}>
+          <Brand />
         </Link>
         <div className="topbar-actions">
           <span className="stage-badge">{FOUNDATION_STAGE}</span>
-          {state.status === 'authenticated' && state.account !== null ? (
+          {account !== null ? (
             <div className="account-chip">
-              <span className="account-email">{state.account.email}</span>
+              <span className="avatar" aria-hidden="true">
+                {initial}
+              </span>
+              <span className="account-email">{account.email}</span>
               <button
                 className="button button-quiet"
                 type="button"
@@ -67,9 +153,39 @@ export function AppLayout() {
       </main>
 
       <footer className="footer">
-        <span>{FOUNDATION_STAGE}</span>
-        <a href={API_ROUTES.openapi}>API contract (OpenAPI)</a>
+        <span>
+          {PRODUCT_NAME} · {FOUNDATION_STAGE}
+        </span>
+        <a href={API_ROUTES.openapi} target="_blank" rel="noreferrer">
+          API contract (OpenAPI)
+        </a>
       </footer>
+    </div>
+  );
+}
+
+export function RouteErrorPage() {
+  const error = useRouteError();
+  const notFound = isRouteErrorResponse(error) && error.status === 404;
+
+  return (
+    <div className="boot-screen">
+      <div className="brand boot-brand">
+        <Brand />
+      </div>
+      <AuthCard
+        eyebrow={notFound ? 'Not found' : 'Unexpected error'}
+        title={notFound ? 'This page does not exist' : 'We could not open this page'}
+        description={
+          notFound
+            ? 'The address you opened is not part of the OMICX dashboard.'
+            : 'Something interrupted this page. Return to the workspace and try again.'
+        }
+      >
+        <div className="auth-links">
+          <Link to="/">Return to your workspace</Link>
+        </div>
+      </AuthCard>
     </div>
   );
 }

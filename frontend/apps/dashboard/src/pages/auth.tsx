@@ -10,7 +10,15 @@ import {
   verifyEmail,
 } from '../api';
 import { useAuth } from '../auth';
-import { AuthCard, FieldError, FormError, LoadingScreen, Notice } from '../components';
+import {
+  AuthCard,
+  FieldError,
+  FormError,
+  LoadingScreen,
+  Notice,
+  PasswordField,
+  PasswordRequirements,
+} from '../components';
 import { describeError, validateEmail, validatePassword } from '../validation';
 
 function AuthenticatedRedirect() {
@@ -71,32 +79,30 @@ export function LoginPage() {
     >
       <form className="form" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <FormError message={formError} />
-        <label className="field">
-          <span>Email address</span>
+        <div className="field">
+          <label htmlFor="login-email">Email address</label>
           <input
+            id="login-email"
             type="email"
             name="email"
             autoComplete="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={emailError !== null}
+            aria-describedby={emailError !== null ? 'login-email-error' : undefined}
             disabled={submitting}
           />
-          <FieldError message={emailError} />
-        </label>
-        <label className="field">
-          <span>Password</span>
-          <input
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            aria-invalid={passwordError !== null}
-            disabled={submitting}
-          />
-          <FieldError message={passwordError} />
-        </label>
+          <FieldError id="login-email-error" message={emailError} />
+        </div>
+        <PasswordField
+          label="Password"
+          name="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={setPassword}
+          error={passwordError}
+          disabled={submitting}
+        />
         <button className="button button-primary" type="submit" disabled={submitting}>
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
@@ -215,47 +221,40 @@ export function RegisterPage() {
     >
       <form className="form" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <FormError message={formError} />
-        <label className="field">
-          <span>Email address</span>
+        <div className="field">
+          <label htmlFor="register-email">Email address</label>
           <input
+            id="register-email"
             type="email"
             name="email"
             autoComplete="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={emailError !== null}
+            aria-describedby={emailError !== null ? 'register-email-error' : undefined}
             disabled={submitting}
           />
-          <FieldError message={emailError} />
-        </label>
-        <div className="field">
-          <label htmlFor="register-password">Password</label>
-          <input
-            id="register-password"
-            type="password"
-            name="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            aria-invalid={passwordError !== null}
-            disabled={submitting}
-          />
-          <small>At least 12 characters, including one letter and one number.</small>
-          <FieldError message={passwordError} />
+          <FieldError id="register-email-error" message={emailError} />
         </div>
-        <label className="field">
-          <span>Confirm password</span>
-          <input
-            type="password"
-            name="confirmPassword"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            aria-invalid={confirmError !== null}
-            disabled={submitting}
-          />
-          <FieldError message={confirmError} />
-        </label>
+        <PasswordField
+          label="Password"
+          name="password"
+          autoComplete="new-password"
+          value={password}
+          onChange={setPassword}
+          error={passwordError}
+          hint={<PasswordRequirements value={password} />}
+          disabled={submitting}
+        />
+        <PasswordField
+          label="Confirm password"
+          name="confirmPassword"
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+          error={confirmError}
+          disabled={submitting}
+        />
         <button className="button button-primary" type="submit" disabled={submitting}>
           {submitting ? 'Creating account…' : 'Create account'}
         </button>
@@ -386,19 +385,21 @@ export function ForgotPasswordPage() {
     >
       <form className="form" onSubmit={(event) => void handleSubmit(event)} noValidate>
         <FormError message={formError} />
-        <label className="field">
-          <span>Email address</span>
+        <div className="field">
+          <label htmlFor="forgot-email">Email address</label>
           <input
+            id="forgot-email"
             type="email"
             name="email"
             autoComplete="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={emailError !== null}
+            aria-describedby={emailError !== null ? 'forgot-email-error' : undefined}
             disabled={submitting}
           />
-          <FieldError message={emailError} />
-        </label>
+          <FieldError id="forgot-email-error" message={emailError} />
+        </div>
         <button className="button button-primary" type="submit" disabled={submitting}>
           {submitting ? 'Sending…' : 'Send reset link'}
         </button>
@@ -477,32 +478,25 @@ export function ResetPasswordPage() {
             This reset link is missing its token. Request a new email from the sign-in page.
           </Notice>
         ) : null}
-        <label className="field">
-          <span>New password</span>
-          <input
-            type="password"
-            name="newPassword"
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            aria-invalid={passwordError !== null}
-            disabled={submitting || token.length === 0}
-          />
-          <FieldError message={passwordError} />
-        </label>
-        <label className="field">
-          <span>Confirm new password</span>
-          <input
-            type="password"
-            name="confirmPassword"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            aria-invalid={confirmError !== null}
-            disabled={submitting || token.length === 0}
-          />
-          <FieldError message={confirmError} />
-        </label>
+        <PasswordField
+          label="New password"
+          name="newPassword"
+          autoComplete="new-password"
+          value={password}
+          onChange={setPassword}
+          error={passwordError}
+          hint={<PasswordRequirements value={password} />}
+          disabled={submitting || token.length === 0}
+        />
+        <PasswordField
+          label="Confirm new password"
+          name="confirmPassword"
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+          error={confirmError}
+          disabled={submitting || token.length === 0}
+        />
         <button
           className="button button-primary"
           type="submit"

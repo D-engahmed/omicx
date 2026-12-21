@@ -1,7 +1,13 @@
-import { createBrowserRouter, Link, Navigate, type RouteObject } from 'react-router';
+import { createBrowserRouter, Link, Navigate, Outlet, type RouteObject } from 'react-router';
 import { AuthProvider, useAuth } from './auth';
-import { AuthCard, LoadingScreen } from './components';
-import { AppLayout } from './layout';
+import { AuthCard } from './components';
+import {
+  AuthLayout,
+  BootScreen,
+  RequireAuthenticated,
+  RouteErrorPage,
+  WorkspaceLayout,
+} from './layout';
 import {
   ForgotPasswordPage,
   LoginPage,
@@ -15,7 +21,7 @@ import { OnboardingPage } from './pages/onboarding';
 function HomeRedirect() {
   const { state } = useAuth();
   if (state.status === 'loading') {
-    return <LoadingScreen message="Restoring your session…" />;
+    return <BootScreen message="Restoring your session…" />;
   }
   if (state.status === 'anonymous') {
     return <Navigate to="/login" replace />;
@@ -41,19 +47,35 @@ export const appRoutes: RouteObject[] = [
   {
     element: (
       <AuthProvider>
-        <AppLayout />
+        <Outlet />
       </AuthProvider>
     ),
+    errorElement: <RouteErrorPage />,
     children: [
       { path: '/', element: <HomeRedirect /> },
-      { path: '/login', element: <LoginPage /> },
-      { path: '/register', element: <RegisterPage /> },
-      { path: '/verify-email', element: <VerifyEmailPage /> },
-      { path: '/forgot-password', element: <ForgotPasswordPage /> },
-      { path: '/reset-password', element: <ResetPasswordPage /> },
-      { path: '/onboarding', element: <OnboardingPage /> },
-      { path: '/dashboard', element: <DashboardPage /> },
-      { path: '*', element: <NotFoundPage /> },
+      {
+        element: <AuthLayout />,
+        children: [
+          { path: '/login', element: <LoginPage /> },
+          { path: '/register', element: <RegisterPage /> },
+          { path: '/verify-email', element: <VerifyEmailPage /> },
+          { path: '/forgot-password', element: <ForgotPasswordPage /> },
+          { path: '/reset-password', element: <ResetPasswordPage /> },
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+      {
+        element: <RequireAuthenticated />,
+        children: [
+          {
+            element: <WorkspaceLayout />,
+            children: [
+              { path: '/onboarding', element: <OnboardingPage /> },
+              { path: '/dashboard', element: <DashboardPage /> },
+            ],
+          },
+        ],
+      },
     ],
   },
 ];

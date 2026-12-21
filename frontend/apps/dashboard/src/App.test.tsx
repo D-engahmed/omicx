@@ -195,6 +195,27 @@ describe('OMICX identity and organization dashboard', () => {
     );
   });
 
+  it('lets users reveal and hide their password', async () => {
+    installFetch((request) => {
+      if (request.path === '/api/v1/me') {
+        return unauthorized;
+      }
+      return undefined;
+    });
+
+    renderRoute('/login');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
+    const passwordInput = screen.getByLabelText('Password');
+    expect(passwordInput).toHaveAttribute('type', 'password');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(passwordInput).toHaveAttribute('type', 'text');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(passwordInput).toHaveAttribute('type', 'password');
+  });
+
   it('registers an account, shows check-your-inbox state, and resends verification', async () => {
     const { requests } = installFetch((request) => {
       if (request.path === '/api/v1/me') {

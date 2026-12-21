@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
 import { appRoutes } from './router';
 
 interface RecordedRequest {
@@ -55,7 +56,7 @@ function installFetch(handler: MockHandler) {
 
 function renderRoute(path: string, options: { strict?: boolean } = {}) {
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
-  const tree = <RouterProvider router={router} />;
+  const tree = <App router={router} />;
   return render(options.strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 

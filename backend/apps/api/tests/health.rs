@@ -1,67 +1,23 @@
-use std::time::Duration;
+mod support;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use omicx_api::{AppState, build_router};
-use omicx_runtime::cache::Cache;
-use omicx_runtime::config::{CacheConfig, DatabaseConfig};
-use omicx_runtime::database;
 use serde_json::Value;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
-const ALLOWED_ORIGIN: &str = "http://localhost:5173";
-
-fn test_router(pool: PgPool, cache: Cache) -> Router {
-    build_router(
-        AppState {
-            database: pool,
-            cache,
-            request_timeout: Duration::from_secs(2),
-        },
-        &[ALLOWED_ORIGIN.to_owned()],
-    )
-}
-
-fn unreachable_pool() -> PgPool {
-    PgPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(Duration::from_millis(250))
-        .connect_lazy("postgres://omicx:postgres_unused_password@127.0.0.1:1/omicx")
-        .expect("lazy test pool URL should be valid")
-}
-
-fn unreachable_cache() -> Cache {
-    Cache::new(&CacheConfig {
-        url: "redis://127.0.0.1:1/0".to_owned(),
-        connect_timeout_seconds: 1,
-    })
-    .expect("lazy test cache URL should be valid")
-}
+use support::{
+    ALLOWED_ORIGIN, real_cache, real_pool as support_real_pool, response_json, test_router,
+    unreachable_cache, unreachable_pool,
+};
 
 async fn real_pool() -> PgPool {
-    let config = DatabaseConfig::from_env().expect(
-        "DATABASE_URL must be set for API integration tests (see docs/development/local-development.md)",
-    );
-    database::connect(&config)
-        .await
-        .expect("PostgreSQL must be reachable for API integration tests")
-}
-
-fn real_cache() -> Cache {
-    let config = CacheConfig::from_env().expect(
-        "REDIS_URL must be set for API integration tests (see docs/development/local-development.md)",
-    );
-    Cache::new(&config).expect("valid Redis configuration should construct a client")
+    support_real_pool().await
 }
 
 async fn json_body(response: axum::response::Response) -> Value {
-    let bytes = to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .expect("response body should be readable");
-    serde_json::from_slice(&bytes).expect("response body should be JSON")
+    response_json(response).await
 }
 
 async fn get(app: Router, uri: &str) -> axum::response::Response {

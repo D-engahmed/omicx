@@ -1,35 +1,15 @@
-use std::time::Duration;
+mod support;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use omicx_api::{AppState, build_router};
-use omicx_runtime::cache::Cache;
-use omicx_runtime::config::CacheConfig;
 use serde_json::Value;
-use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
+
+use support::{test_router, unreachable_cache, unreachable_pool};
 
 #[tokio::test]
 async fn openapi_endpoint_matches_committed_contract() {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(Duration::from_millis(250))
-        .connect_lazy("postgres://omicx:unused@127.0.0.1:1/omicx")
-        .expect("lazy test pool URL should be valid");
-    let cache = Cache::new(&CacheConfig {
-        url: "redis://127.0.0.1:1/0".to_owned(),
-        connect_timeout_seconds: 1,
-    })
-    .expect("valid Redis URL should construct a client");
-
-    let app = build_router(
-        AppState {
-            database: pool,
-            cache,
-            request_timeout: Duration::from_secs(2),
-        },
-        &[],
-    );
+    let app = test_router(unreachable_pool(), unreachable_cache());
 
     let response = app
         .oneshot(
@@ -61,7 +41,21 @@ async fn openapi_endpoint_matches_committed_contract() {
         served, committed,
         "committed OpenAPI contract is stale; regenerate contracts/openapi/openapi.json"
     );
-    assert!(served["paths"]["/health/live"].is_object());
-    assert!(served["paths"]["/health/ready"].is_object());
+    for path in [
+        "/health/live",
+        "/health/ready",
+        "/api/v1/auth/register",
+        "/api/v1/auth/verify-email",
+        "/api/v1/auth/resend-verification",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+        "/api/v1/me",
+        "/api/v1/auth/password/forgot",
+        "/api/v1/auth/password/reset",
+        "/api/v1/organizations",
+    ] {
+        assert!(served["paths"][path].is_object(), "missing path {path}");
+    }
     assert!(served["paths"].get("/api/v1/openapi.json").is_none());
+    assert!(served["components"]["securitySchemes"]["cookieAuth"].is_object());
 }

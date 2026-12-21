@@ -1,6 +1,10 @@
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
+use omicx_api::auth::SecurityConfig;
+use omicx_api::email::{EmailSender, SmtpEmailSender};
+use omicx_api::identity::password::PasswordService;
 use omicx_api::{AppState, build_router, serve_with_shutdown};
 use omicx_runtime::cache::{Cache, CacheHealth};
 use omicx_runtime::config::ApiConfig;
@@ -43,10 +47,26 @@ async fn run() -> Result<(), RuntimeError> {
         tracing::warn!("Redis-compatible cache unavailable; continuing with degraded cache");
     }
 
+    let password_service = PasswordService::new()
+        .map_err(|_| RuntimeError::Startup("password hashing initialization failed"))?;
+    let email_sender: Arc<dyn EmailSender> = Arc::new(
+        SmtpEmailSender::new(&config.email, &config.public_url)
+            .map_err(|_| RuntimeError::Startup("email sender configuration is invalid"))?,
+    );
+    let security = Arc::new(SecurityConfig::new(
+        config.public_url.clone(),
+        config.cors_allowed_origins.clone(),
+        config.session_idle_timeout_seconds,
+        config.session_absolute_timeout_seconds,
+    ));
+
     let state = AppState {
         database: pool.clone(),
         cache,
         request_timeout: Duration::from_secs(config.request_timeout_seconds),
+        security,
+        email_sender,
+        password_service,
     };
     let app = build_router(state, &config.cors_allowed_origins);
 

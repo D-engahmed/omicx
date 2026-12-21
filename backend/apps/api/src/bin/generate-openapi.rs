@@ -1,14 +1,13 @@
 use std::path::Path;
 
-use omicx_api::ApiDoc;
-use utoipa::OpenApi;
+use omicx_api::openapi_document;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "contracts/openapi/openapi.json".to_owned());
 
-    let document = ApiDoc::openapi();
+    let document = openapi_document();
     let json = serde_json::to_string_pretty(&document)?;
 
     if let Some(parent) = Path::new(&output).parent()

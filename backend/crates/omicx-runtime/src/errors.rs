@@ -16,6 +16,8 @@ pub enum RuntimeError {
     Cache(#[from] CacheError),
     #[error(transparent)]
     Telemetry(#[from] TelemetryError),
+    #[error("startup error: {0}")]
+    Startup(&'static str),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

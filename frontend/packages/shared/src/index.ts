@@ -6,4 +6,4 @@ export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
 export const DEFAULT_LOCALE: SupportedLocale = 'en';
 
-export const FOUNDATION_STAGE = 'Step 01 · Foundation';
+export const FOUNDATION_STAGE = 'Step 02 · Identity';

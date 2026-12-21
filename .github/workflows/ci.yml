@@ -41,12 +41,19 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
-      DATABASE_URL: postgres://omicx:omicx_dev_password@127.0.0.1:5432/omicx
+      DATABASE_URL: postgres://omicx_app:omicx_app_dev_password@127.0.0.1:5432/omicx
+      MIGRATION_DATABASE_URL: postgres://omicx:omicx_dev_password@127.0.0.1:5432/omicx
       REDIS_URL: redis://127.0.0.1:6379/0
       RUST_LOG: info
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Provision runtime database role
+        run: >-
+          docker exec -i ${{ job.services.postgres.id }}
+          psql -U omicx -d omicx -v ON_ERROR_STOP=1
+          < infrastructure/docker/postgres/init/001_app_role.sql
 
       - name: Install Rust 1.100.1
         uses: dtolnay/rust-toolchain@1.100.1

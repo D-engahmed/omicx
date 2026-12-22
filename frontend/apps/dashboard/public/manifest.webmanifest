@@ -1,0 +1,17 @@
+{
+  "name": "OMICX Organization Workspace",
+  "short_name": "OMICX",
+  "description": "Verified identity, BPO organization structure, roles, invitations, and access management.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F4F7FC",
+  "theme_color": "#172B4D",
+  "icons": [
+    {
+      "src": "/brand/omicx-app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

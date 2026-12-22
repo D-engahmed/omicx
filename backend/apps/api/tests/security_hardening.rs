@@ -11,7 +11,7 @@ use serde_json::json;
 use sqlx::{Acquire, Row};
 use support::{
     TestApp, login, outbox_cipher, register_and_verify, response_error_code, response_json,
-    unique_email,
+    response_json_with_status, unique_email,
 };
 use uuid::Uuid;
 
@@ -285,9 +285,13 @@ async fn tenant_context_is_transaction_local_and_database_links_are_org_bound() 
             Some(&owner_cookie),
         )
         .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let business_id =
-        Uuid::parse_str(response_json(response).await["id"].as_str().unwrap()).unwrap();
+    let business = response_json_with_status(response, StatusCode::CREATED).await;
+    let business_id = Uuid::parse_str(
+        business["id"]
+            .as_str()
+            .expect("created Client Business should include an id"),
+    )
+    .expect("created Client Business id should be a UUID");
 
     // Without transaction-local context, runtime role sees no tenant rows.
     let visible_counts = sqlx::query(
@@ -718,9 +722,10 @@ async fn invitation_expiry_is_persisted_and_scope_cleanup_preserves_history() {
             Some(&owner_cookie),
         )
         .await;
-    let client_business_id = response_json(response).await["id"]
+    let client_business = response_json_with_status(response, StatusCode::CREATED).await;
+    let client_business_id = client_business["id"]
         .as_str()
-        .unwrap()
+        .expect("created Client Business should include an id")
         .to_owned();
     let response = app
         .api_json(
@@ -730,9 +735,10 @@ async fn invitation_expiry_is_persisted_and_scope_cleanup_preserves_history() {
             Some(&owner_cookie),
         )
         .await;
-    let team_id = response_json(response).await["id"]
+    let team = response_json_with_status(response, StatusCode::CREATED).await;
+    let team_id = team["id"]
         .as_str()
-        .unwrap()
+        .expect("created Team should include an id")
         .to_owned();
 
     let invited_email = unique_email("expired-invite");
@@ -744,9 +750,13 @@ async fn invitation_expiry_is_persisted_and_scope_cleanup_preserves_history() {
             Some(&owner_cookie),
         )
         .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let invitation_id =
-        Uuid::parse_str(response_json(response).await["id"].as_str().unwrap()).unwrap();
+    let invitation = response_json_with_status(response, StatusCode::CREATED).await;
+    let invitation_id = Uuid::parse_str(
+        invitation["id"]
+            .as_str()
+            .expect("created invitation should include an id"),
+    )
+    .expect("created invitation id should be a UUID");
     let token = take_email_token(&app, &invited_email).await;
 
     sqlx::query(
@@ -1191,8 +1201,13 @@ async fn database_triggers_reject_invalid_team_membership_and_supervisor_rows() 
             Some(&owner_cookie),
         )
         .await;
-    let business_id =
-        Uuid::parse_str(response_json(response).await["id"].as_str().unwrap()).unwrap();
+    let business = response_json_with_status(response, StatusCode::CREATED).await;
+    let business_id = Uuid::parse_str(
+        business["id"]
+            .as_str()
+            .expect("created Client Business should include an id"),
+    )
+    .expect("created Client Business id should be a UUID");
     let response = app
         .api_json(
             Method::POST,
@@ -1201,7 +1216,13 @@ async fn database_triggers_reject_invalid_team_membership_and_supervisor_rows() 
             Some(&owner_cookie),
         )
         .await;
-    let team_id = Uuid::parse_str(response_json(response).await["id"].as_str().unwrap()).unwrap();
+    let team = response_json_with_status(response, StatusCode::CREATED).await;
+    let team_id = Uuid::parse_str(
+        team["id"]
+            .as_str()
+            .expect("created Team should include an id"),
+    )
+    .expect("created Team id should be a UUID");
 
     let owner_membership_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM organization_memberships

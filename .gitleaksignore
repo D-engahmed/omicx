@@ -1,0 +1,5 @@
+# Narrowly classified false positive: the value on .env.example line 54 is the
+# documented non-secret development placeholder for EMAIL_PAYLOAD_ENCRYPTION_KEY
+# (a fixed, repository-published 32-byte test key). It is not a live credential.
+# Fingerprint only; do not add file- or rule-wide ignores.
+730e27aff74d9a4bb98c0fb1ab6153cbfab01c06:.env.example:generic-api-key:54

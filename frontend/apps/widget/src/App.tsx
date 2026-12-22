@@ -27,11 +27,21 @@ export function App() {
     <div className="widget-page">
       <section className="widget-shell" aria-labelledby="widget-title" data-testid="widget-shell">
         <header className="widget-header">
-          <div>
-            <p className="widget-brand">
-              {PRODUCT_NAME} · {t('brand')}
-            </p>
-            <p className="widget-stage">{t('stageLabel')}</p>
+          <div className="widget-brand-lockup">
+            <img
+              className="widget-logo"
+              src="/brand/omicx-symbol-primary-color.svg"
+              alt=""
+              aria-hidden="true"
+              width={34}
+              height={34}
+            />
+            <div>
+              <p className="widget-brand">
+                {PRODUCT_NAME} · {t('brand')}
+              </p>
+              <p className="widget-stage">{t('stageLabel')}</p>
+            </div>
           </div>
 
           <fieldset className="language-switcher">

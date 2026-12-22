@@ -1,6 +1,6 @@
 import { createBrowserRouter, Link, Navigate, Outlet, type RouteObject } from 'react-router';
 import { AuthProvider, useAuth } from './auth';
-import { AuthCard } from './components';
+import { AuthCard, Brand } from './components';
 import {
   AuthLayout,
   BootScreen,
@@ -17,6 +17,8 @@ import {
   VerifyEmailPage,
 } from './pages/auth';
 import { DashboardPage } from './pages/dashboard';
+import { DocsPage } from './pages/docs';
+import { LandingPage } from './pages/landing';
 import { OnboardingPage } from './pages/onboarding';
 import {
   AcceptInvitationPage,
@@ -36,17 +38,16 @@ function HomeRedirect() {
   }
   if (state.status === 'unavailable') {
     return (
-      <div className="auth-shell">
-        <main className="auth-main">
-          <div className="auth-main-inner">
-            <SessionRecovery />
-          </div>
-        </main>
+      <div className="boot-screen">
+        <div className="brand boot-brand">
+          <Brand />
+        </div>
+        <SessionRecovery />
       </div>
     );
   }
   if (state.status === 'anonymous') {
-    return <Navigate to="/login" replace />;
+    return <LandingPage />;
   }
   return <Navigate to={state.membership === null ? '/onboarding' : '/workspace'} replace />;
 }
@@ -75,6 +76,7 @@ export const appRoutes: RouteObject[] = [
     errorElement: <RouteErrorPage />,
     children: [
       { path: '/', element: <HomeRedirect /> },
+      { path: '/docs', element: <DocsPage /> },
       {
         element: <AuthLayout />,
         children: [
@@ -91,9 +93,12 @@ export const appRoutes: RouteObject[] = [
         element: <RequireAuthenticated />,
         children: [
           {
+            element: <AuthLayout />,
+            children: [{ path: '/onboarding', element: <OnboardingPage /> }],
+          },
+          {
             element: <WorkspaceLayout />,
             children: [
-              { path: '/onboarding', element: <OnboardingPage /> },
               { path: '/dashboard', element: <DashboardPage /> },
               { path: '/workspace', element: <Navigate to="/dashboard" replace /> },
               {

@@ -34,13 +34,18 @@ Runs on `pull_request`, pushes to `main`, a weekly schedule, and manual dispatch
 
 `actions/dependency-review-action` is pinned to `2031cfc080254a8a887f58cffee85186f0e49e48` (v4.9.0). Remote Actions execution is pending an authorized push/PR; local results are recorded below.
 
+### Rust static-analysis coverage
+
+The configured CodeQL job analyzes only `javascript-typescript`. No Rust CodeQL database/analysis is configured in this repository, and the project does **not** claim GitHub CodeQL coverage for Rust. Rust coverage consists of `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (including SQL/RLS/security-definer integration tests), and `cargo audit --deny warnings`. If Rust CodeQL or another SAST tool is added later, pin its action/tool version and record exact coverage instead of inferring it from the JavaScript/TypeScript job.
+
 ## Local dependency and secret audit results
 
 - **Rust**: `cargo audit` and `cargo audit --deny warnings` (cargo-audit 0.23.0) exited 0 with no advisory findings; re-verified with a fresh advisory database fetch on 2026-12-22.
-- **Production frontend**: `pnpm audit --prod` is clean (recorded 2026-12-21 after the override below).
-- **All frontend dependencies**: `pnpm audit` is clean after a patch override for a dev-only toolchain transitive dependency (recorded 2026-12-21 after the override below). A later re-run on 2026-12-22 could not reach `registry.npmjs.org`: the host network gateway presented an untrusted TLS-inspection certificate, and its policy response blocks the registry endpoint. This is an environment/network restriction, not an advisory result; the `Dependency audits` workflow job is the authoritative ongoing check.
+- **Production frontend**: `pnpm audit --prod --audit-level high` is clean; fresh verified on 2026-12-22 with no known vulnerabilities (also recorded 2026-12-21 after the override below).
+- **All frontend dependencies**: `pnpm audit --audit-level high` is clean; fresh verified on 2026-12-22 with no known vulnerabilities after the patch override for the dev-only toolchain transitive dependency below. (An earlier 2026-12-22 attempt hit a host TLS-inspection/registry block; the later fresh re-run succeeded.) The `Dependency audits` workflow job remains the authoritative ongoing check.
 - **Dev-only advisory remediation**: `swagger-typescript-api` (used only during `pnpm generate:api`) pulled `js-yaml@4.2.0`, which had three high-severity advisories. `frontend/package.json` now contains a `pnpm.overrides` entry mapping `js-yaml@>=4.0.0 <4.3.2` to `4.3.2`, and `frontend/pnpm-lock.yaml` was updated. No advisory exception is currently required.
-- **Secret scan**: gitleaks 8.30.1 local `gitleaks git --no-banner --redact --exit-code 1 .` passed with no leaks. The scan reports only finding counts (redacted); do not paste secret values into tickets or logs.
+- **Secret scan**: gitleaks `8.30.1` local `gitleaks git --no-banner --redact --exit-code 1 .` initially reported two `generic-api-key` findings, both at exact fingerprint `730e27aff74d9a4bb98c0fb1ab6153cbfab01c06:.env.example:generic-api-key:54`. Inspection classified both as the documented non-secret development-only outbox placeholder in `.env.example` line 54 (no live credential or production secret). Remediation is the narrowest possible: `.gitleaksignore` contains only that exact fingerprint with an explanatory comment. There is no broad path/rule allowlist and scanning is not disabled. Re-running gitleaks `8.30.1` after that entry reported no leaks found (exit `0`). Redacted reports used for diagnosis are kept outside the repository; raw secret-like values are not printed into tickets or logs. If `.env.example` changes line/content so the fingerprint changes, re-classify the new finding rather than broadening the ignore entry.
+- **Local verification on 2026-12-22**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo audit --deny warnings` passed; fresh PostgreSQL 17 migration verification applied migrations `1`–`8`; `pnpm install --frozen-lockfile`, `pnpm generate:api` (no generated diff), `pnpm lint` (exit `0` with style warnings), `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm audit --prod --audit-level high`, and `pnpm audit --audit-level high` passed. Remote Security workflow execution is not claimed.
 
 ### Advisory exceptions
 
@@ -56,7 +61,19 @@ Do not add blanket ignore rules. Production high/critical findings must block me
 
 ## Manual GitHub hardening required
 
-Apply these settings in the repository settings UI or GitHub Rulesets. The exact status check names below are the job `name:` values in the workflows. Do not claim any item is active until an owner verifies it in GitHub.
+Apply these settings in the repository settings UI or GitHub Rulesets. The exact status check names below are the job `name:` values in the workflows. Do not claim any item is active until an owner verifies it in GitHub. No `gh` CLI or authenticated GitHub API session was available during this work, so the remote repository's Dependency Graph, Dependency Review, Actions, and branch protection settings could not be inspected or changed.
+
+### Enable GitHub Dependency Graph and Dependency Review (exact manual steps)
+
+`Dependency review` in `.github/workflows/security.yml` remains enabled and must not be disabled. GitHub Dependency Review requires the repository Dependency Graph to be enabled. If an authenticated GitHub session is unavailable:
+
+1. Sign in to GitHub in a browser as a repository owner/administrator and open the OMICX repository.
+2. Go to **Settings → Security & analysis** (newer GitHub layouts may show this as **Settings → Security → Code security and analysis** or under **Insights → Dependency graph**).
+3. Confirm **Dependency graph** is enabled. If it is disabled, enable it; if the control is locked by an Organization policy, ask an Organization owner to enable Dependency Graph for this repository.
+4. On the same page, enable **Dependabot alerts** and **Dependabot security updates** (or Dependabot version updates if desired, with no auto-merge across major versions).
+5. Confirm Actions access to dependency review is allowed under **Settings → Actions → General** (the workflow uses `pull-requests: read` and `contents: read` only).
+6. Open or push a pull request and verify the **Dependency review** check runs. The action is enabled in the workflow and fails on high severity for `runtime, development` scopes with patched versions shown.
+7. Optionally verify via authenticated API: `GET /repos/{owner}/{repo}` should show `security_and_analysis.dependency_graph.status = "enabled"` (and Dependabot status enabled where applicable). Record the verification date in this document. If access is unavailable, leave this item explicitly **NOT VERIFIED** rather than claiming it is active.
 
 ### Protect `main` (classic branch protection or equivalent Ruleset)
 

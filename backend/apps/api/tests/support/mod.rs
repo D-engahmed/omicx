@@ -420,6 +420,29 @@ pub async fn response_json(response: Response) -> Value {
     serde_json::from_slice(&bytes).expect("response body should be JSON")
 }
 
+/// Reads a bounded response body, then asserts the expected HTTP status with a
+/// diagnostic that includes both the status and a safe, truncated body. Use
+/// this before indexing JSON so a failed request never produces an unrelated
+/// `Option::unwrap()` panic.
+pub async fn response_json_with_status(response: Response, expected: StatusCode) -> Value {
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("response body should be readable");
+    let body = serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| {
+        let text = String::from_utf8_lossy(&bytes);
+        serde_json::json!({
+            "unparsed_body": text.chars().take(2048).collect::<String>()
+        })
+    });
+    let safe_body: String = body.to_string().chars().take(2048).collect();
+    assert_eq!(
+        status, expected,
+        "unexpected HTTP status; safe response body: {safe_body}"
+    );
+    body
+}
+
 pub async fn response_error_code(response: Response) -> String {
     response_json(response).await["error"]["code"]
         .as_str()

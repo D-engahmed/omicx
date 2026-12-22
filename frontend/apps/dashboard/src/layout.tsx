@@ -1,23 +1,98 @@
 import { API_ROUTES, Permission } from '@omicx/api-client';
-import { FOUNDATION_STAGE, PRODUCT_NAME } from '@omicx/shared';
-import { useState } from 'react';
+import { PRODUCT_NAME } from '@omicx/shared';
+import { useEffect, useRef, useState } from 'react';
 import {
   isRouteErrorResponse,
   Link,
   Navigate,
   Outlet,
+  useLocation,
   useNavigate,
   useRouteError,
 } from 'react-router';
 import { useAuth } from './auth';
 import { AuthCard, Brand, LoadingScreen, Notice } from './components';
+import { Icon, type IconName } from './icons';
 import { describeError } from './validation';
 
 const assurances = [
   'Verified accounts with email confirmation',
   'Server-managed sessions with revocable access',
-  'A dedicated BPO workspace with clear ownership',
+  'Server-authoritative roles, scope, and audit history',
 ];
+
+interface NavigationItem {
+  to: string;
+  label: string;
+  icon: IconName;
+  permission?: Permission;
+}
+
+const workspaceNavigation: NavigationItem[] = [
+  { to: '/dashboard', label: 'Overview', icon: 'overview' },
+  {
+    to: '/workspace/client-businesses',
+    label: 'Client Businesses',
+    icon: 'building',
+    permission: Permission.ViewClientBusinesses,
+  },
+  {
+    to: '/workspace/teams',
+    label: 'Teams',
+    icon: 'teams',
+    permission: Permission.ViewTeams,
+  },
+  {
+    to: '/workspace/members',
+    label: 'Members',
+    icon: 'users',
+    permission: Permission.ViewMemberships,
+  },
+  {
+    to: '/workspace/invitations',
+    label: 'Invitations',
+    icon: 'invitations',
+    permission: Permission.ViewInvitations,
+  },
+  {
+    to: '/workspace/supervisors',
+    label: 'Supervisor assignments',
+    icon: 'shield',
+    permission: Permission.ViewWorkspace,
+  },
+];
+
+function pageContext(pathname: string): { section: string; title: string } {
+  if (pathname.startsWith('/workspace/client-businesses/')) {
+    return { section: 'Client Businesses', title: 'Client Business details' };
+  }
+  if (pathname === '/workspace/client-businesses') {
+    return { section: 'Workspace', title: 'Client Businesses' };
+  }
+  if (pathname.startsWith('/workspace/teams/')) {
+    return { section: 'Teams', title: 'Team details' };
+  }
+  if (pathname === '/workspace/teams') {
+    return { section: 'Workspace', title: 'Teams' };
+  }
+  if (pathname === '/workspace/members') {
+    return { section: 'Workspace', title: 'Members' };
+  }
+  if (pathname === '/workspace/invitations') {
+    return { section: 'Workspace', title: 'Invitations' };
+  }
+  if (pathname === '/workspace/supervisors') {
+    return { section: 'Workspace', title: 'Supervisor assignments' };
+  }
+  return { section: 'Workspace', title: 'Overview' };
+}
+
+function isNavigationActive(pathname: string, to: string): boolean {
+  if (to === '/dashboard') {
+    return pathname === '/dashboard' || pathname === '/workspace';
+  }
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
 
 export function BootScreen({ message }: { message: string }) {
   return (
@@ -35,9 +110,9 @@ export function AuthLayout() {
     <div className="auth-shell">
       <aside className="auth-aside" aria-label="About OMICX">
         <div className="auth-aside-inner">
-          <div className="brand brand-on-dark">
-            <Brand />
-          </div>
+          <Link to="/" className="brand brand-on-dark auth-brand-link" aria-label="OMICX home">
+            <Brand tone="reversed" decorative />
+          </Link>
 
           <div className="auth-aside-copy">
             <p className="auth-aside-kicker">Identity &amp; workspace access</p>
@@ -52,7 +127,7 @@ export function AuthLayout() {
             {assurances.map((assurance) => (
               <li key={assurance}>
                 <span className="assurance-check" aria-hidden="true">
-                  ✓
+                  <Icon name="check" size={14} />
                 </span>
                 <span>{assurance}</span>
               </li>
@@ -60,19 +135,27 @@ export function AuthLayout() {
           </ul>
 
           <div className="auth-aside-foot">
-            <span className="stage-pill">{FOUNDATION_STAGE}</span>
+            <span className="stage-pill">Organization workspace</span>
           </div>
         </div>
       </aside>
 
-      <main className="auth-main">
-        <div className="auth-main-inner">
-          <div className="brand auth-mobile-brand">
-            <Brand />
-          </div>
-          <Outlet />
+      <div className="auth-panel">
+        <div className="auth-panel-top">
+          <Link to="/" className="brand auth-mobile-brand" aria-label="OMICX home">
+            <Brand decorative />
+          </Link>
+          <Link to="/" className="auth-home-link">
+            <Icon name="arrow-right" size={15} className="auth-home-icon" />
+            Back to home
+          </Link>
         </div>
-      </main>
+        <main className="auth-main" id="main-content">
+          <div className="auth-main-inner">
+            <Outlet />
+          </div>
+        </main>
+      </div>
     </div>
   );
 }
@@ -136,11 +219,36 @@ export function RequireAuthenticated() {
 export function WorkspaceLayout() {
   const { state, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const account = state.status === 'authenticated' ? state.account : null;
+  const membership = state.status === 'authenticated' ? state.membership : null;
   const permissions = state.permissions;
   const initial = account?.email.trim().slice(0, 1).toUpperCase() || 'O';
+  const page = pageContext(location.pathname);
+  const previousPathname = useRef(location.pathname);
+
+  useEffect(() => {
+    if (previousPathname.current !== location.pathname) {
+      previousPathname.current = location.pathname;
+      setNavOpen(false);
+    }
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!navOpen) {
+      return;
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setNavOpen(false);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [navOpen]);
 
   async function handleSignOut() {
     setLogoutError(null);
@@ -156,73 +264,141 @@ export function WorkspaceLayout() {
   }
 
   return (
-    <div className="workspace-shell">
-      <header className="topbar">
-        <Link className="brand" to="/" aria-label={`${PRODUCT_NAME} dashboard home`}>
-          <Brand />
-        </Link>
-        <nav className="workspace-nav" aria-label="Workspace navigation">
-          <Link to="/dashboard">Overview</Link>
-          {permissions.includes(Permission.ViewClientBusinesses) ? (
-            <Link to="/workspace/client-businesses">Client Businesses</Link>
-          ) : null}
-          {permissions.includes(Permission.ViewTeams) ? (
-            <Link to="/workspace/teams">Teams</Link>
-          ) : null}
-          {permissions.includes(Permission.ViewMemberships) ? (
-            <Link to="/workspace/members">Members</Link>
-          ) : null}
-          {permissions.includes(Permission.ViewInvitations) ? (
-            <Link to="/workspace/invitations">Invitations</Link>
-          ) : null}
-          {permissions.includes(Permission.ViewWorkspace) ? (
-            <Link to="/workspace/supervisors">Supervisors</Link>
-          ) : null}
-        </nav>
-        <div className="topbar-actions">
-          <span className="stage-badge">{FOUNDATION_STAGE}</span>
-          {account !== null ? (
-            <div className="account-chip">
-              <span className="avatar" aria-hidden="true">
-                {initial}
-              </span>
-              <span className="account-email">{account.email}</span>
-              <button
-                className="button button-quiet"
-                type="button"
-                onClick={() => void handleSignOut()}
-                disabled={signingOut}
-              >
-                {signingOut ? 'Signing out…' : 'Sign out'}
-              </button>
-            </div>
-          ) : null}
+    <div className="workspace-shell" data-nav-open={navOpen}>
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
+
+      <aside id="workspace-sidebar" className="workspace-sidebar" aria-label="Workspace sidebar">
+        <div className="sidebar-head">
+          <Link
+            className="brand brand-on-dark sidebar-brand"
+            to="/dashboard"
+            aria-label={`${PRODUCT_NAME} dashboard home`}
+          >
+            <Brand tone="reversed" decorative />
+          </Link>
+          <p className="sidebar-label">Organization workspace</p>
         </div>
-      </header>
 
-      {state.sessionError !== null ? (
-        <p className="session-banner" role="alert">
-          {state.sessionError}
-        </p>
+        <nav className="workspace-nav" aria-label="Workspace navigation">
+          {workspaceNavigation.map((item) => {
+            if (item.permission !== undefined && !permissions.includes(item.permission)) {
+              return null;
+            }
+            const active = isNavigationActive(location.pathname, item.to);
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="workspace-nav-link"
+                data-active={active}
+                aria-current={active ? 'page' : undefined}
+              >
+                <Icon name={item.icon} size={19} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-foot">
+          <p>Identity and workspace access</p>
+          <a href={API_ROUTES.openapi} target="_blank" rel="noreferrer">
+            API contract
+            <Icon name="arrow-right" size={14} />
+          </a>
+        </div>
+      </aside>
+
+      {navOpen ? (
+        <button
+          className="sidebar-backdrop"
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => setNavOpen(false)}
+        />
       ) : null}
-      {logoutError !== null ? (
-        <p className="session-banner" role="alert">
-          {logoutError}
-        </p>
-      ) : null}
 
-      <main className="app-main">
-        <Outlet />
-      </main>
+      <div className="workspace-frame">
+        <header className="topbar">
+          <div className="topbar-start">
+            <button
+              className="nav-toggle"
+              type="button"
+              aria-expanded={navOpen}
+              aria-controls="workspace-sidebar"
+              aria-label={navOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              onClick={() => setNavOpen((open) => !open)}
+            >
+              <Icon name={navOpen ? 'close' : 'menu'} size={21} />
+            </button>
+            <div className="topbar-heading">
+              <nav className="breadcrumb" aria-label="Breadcrumb">
+                <ol>
+                  <li>{page.section}</li>
+                  <li aria-current="page">{page.title}</li>
+                </ol>
+              </nav>
+              <p className="topbar-title">{page.title}</p>
+            </div>
+          </div>
 
-      <footer className="footer">
-        <span>
-          {PRODUCT_NAME} · {FOUNDATION_STAGE}
-        </span>
-        <a href={API_ROUTES.openapi} target="_blank" rel="noreferrer">
-          API contract (OpenAPI)
-        </a>
-      </footer>
+          <div className="topbar-actions">
+            {membership !== null ? (
+              <div className="org-context">
+                <span className="org-context-icon" aria-hidden="true">
+                  <Icon name="building" size={17} />
+                </span>
+                <span className="org-context-copy">
+                  <span className="org-context-label">Organization</span>
+                  <strong>{membership.organization.name}</strong>
+                </span>
+              </div>
+            ) : null}
+
+            {account !== null ? (
+              <div className="account-chip">
+                <span className="avatar" aria-hidden="true">
+                  {initial}
+                </span>
+                <span className="account-email">{account.email}</span>
+                <button
+                  className="button button-quiet"
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  disabled={signingOut}
+                >
+                  {signingOut ? 'Signing out…' : 'Sign out'}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </header>
+
+        {state.sessionError !== null ? (
+          <p className="session-banner" role="alert">
+            {state.sessionError}
+          </p>
+        ) : null}
+        {logoutError !== null ? (
+          <p className="session-banner" role="alert">
+            {logoutError}
+          </p>
+        ) : null}
+
+        <main className="app-main" id="main-content">
+          <Outlet />
+        </main>
+
+        <footer className="footer">
+          <span>{PRODUCT_NAME} · Organization workspace</span>
+          <a href={API_ROUTES.openapi} target="_blank" rel="noreferrer">
+            API contract (OpenAPI)
+          </a>
+        </footer>
+      </div>
     </div>
   );
 }

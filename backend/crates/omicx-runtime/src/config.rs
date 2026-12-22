@@ -1,6 +1,8 @@
 use std::fmt;
 use std::net::SocketAddr;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use thiserror::Error;
 use url::Url;
 
@@ -16,6 +18,10 @@ const DEV_DEFAULT_CORS_ORIGINS: &[&str] = &[
 const DEV_DEFAULT_PUBLIC_URL: &str = "https://localhost:5173";
 const DEV_DEFAULT_EMAIL_SMTP_URL: &str = "smtp://127.0.0.1:1025";
 const DEV_DEFAULT_EMAIL_FROM: &str = "OMICX <no-reply@omicx.local>";
+const DEV_DEFAULT_EMAIL_PAYLOAD_KEY_ID: &str = "dev-key-v1";
+// 32-byte development-only placeholder: ASCII "0123456789abcdef0123456789abcdef".
+// Production refuses to start unless both key material and key ID are supplied.
+const DEV_DEFAULT_EMAIL_PAYLOAD_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 const DEV_DEFAULT_SESSION_IDLE_SECONDS: u64 = 30 * 60;
 const DEV_DEFAULT_SESSION_ABSOLUTE_SECONDS: u64 = 12 * 60 * 60;
 
@@ -480,6 +486,75 @@ impl EmailConfig {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct EmailPayloadKeyConfig {
+    pub key_id: String,
+    pub key: [u8; 32],
+}
+
+impl fmt::Debug for EmailPayloadKeyConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EmailPayloadKeyConfig")
+            .field("key_id", &self.key_id)
+            .field("key", &"<redacted>")
+            .finish()
+    }
+}
+
+impl EmailPayloadKeyConfig {
+    pub fn from_env(environment: Environment) -> Result<Self, ConfigError> {
+        Self::from_lookup(environment, &|key| std::env::var(key).ok())
+    }
+
+    pub fn from_lookup(
+        environment: Environment,
+        lookup: EnvLookup<'_>,
+    ) -> Result<Self, ConfigError> {
+        let production = environment == Environment::Production;
+        let key_id = match lookup_optional(lookup, "EMAIL_PAYLOAD_ENCRYPTION_KEY_ID") {
+            Some(value) => value,
+            None if production => {
+                return Err(ConfigError::Missing("EMAIL_PAYLOAD_ENCRYPTION_KEY_ID"));
+            }
+            None => DEV_DEFAULT_EMAIL_PAYLOAD_KEY_ID.to_owned(),
+        };
+        if key_id.is_empty()
+            || key_id.len() > 64
+            || !key_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        {
+            return Err(invalid(
+                "EMAIL_PAYLOAD_ENCRYPTION_KEY_ID",
+                "expected 1-64 ASCII letters, digits, dot, underscore, or hyphen",
+            ));
+        }
+
+        let raw_key = match lookup_optional(lookup, "EMAIL_PAYLOAD_ENCRYPTION_KEY") {
+            Some(value) => value,
+            None if production => {
+                return Err(ConfigError::Missing("EMAIL_PAYLOAD_ENCRYPTION_KEY"));
+            }
+            None => DEV_DEFAULT_EMAIL_PAYLOAD_KEY.to_owned(),
+        };
+        let decoded = BASE64_STANDARD.decode(raw_key.as_bytes()).map_err(|_| {
+            invalid(
+                "EMAIL_PAYLOAD_ENCRYPTION_KEY",
+                "expected a base64-encoded 32-byte key",
+            )
+        })?;
+        let key: [u8; 32] = decoded.try_into().map_err(|_| {
+            invalid(
+                "EMAIL_PAYLOAD_ENCRYPTION_KEY",
+                "expected a base64-encoded 32-byte key",
+            )
+        })?;
+
+        Ok(Self { key_id, key })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeConfig {
     pub logging: LoggingConfig,
@@ -518,6 +593,7 @@ pub struct ApiConfig {
     pub session_idle_timeout_seconds: u64,
     pub session_absolute_timeout_seconds: u64,
     pub email: EmailConfig,
+    pub email_payload_key: EmailPayloadKeyConfig,
 }
 
 impl ApiConfig {
@@ -591,6 +667,8 @@ impl ApiConfig {
         }
 
         let email = EmailConfig::from_lookup(runtime.logging.environment, lookup)?;
+        let email_payload_key =
+            EmailPayloadKeyConfig::from_lookup(runtime.logging.environment, lookup)?;
 
         Ok(Self {
             runtime,
@@ -601,8 +679,88 @@ impl ApiConfig {
             session_idle_timeout_seconds,
             session_absolute_timeout_seconds,
             email,
+            email_payload_key,
         })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerConfig {
+    pub runtime: RuntimeConfig,
+    pub public_url: String,
+    pub email: EmailConfig,
+    pub email_payload_key: EmailPayloadKeyConfig,
+    pub poll_interval_milliseconds: u64,
+    pub outbox_lease_seconds: u64,
+    pub outbox_batch_size: u32,
+    pub outbox_retention_days: u32,
+}
+
+impl WorkerConfig {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(&|key| std::env::var(key).ok())
+    }
+
+    pub fn from_runtime(runtime: RuntimeConfig) -> Result<Self, ConfigError> {
+        let environment = runtime.logging.environment;
+        let lookup = |key: &str| std::env::var(key).ok();
+        let public_url = parse_public_url(environment, &lookup)?;
+        let email = EmailConfig::from_env(environment)?;
+        let email_payload_key = EmailPayloadKeyConfig::from_env(environment)?;
+        Self::assemble(runtime, public_url, email, email_payload_key, &lookup)
+    }
+
+    pub fn from_lookup(lookup: EnvLookup<'_>) -> Result<Self, ConfigError> {
+        let runtime = RuntimeConfig::from_lookup(lookup)?;
+        let environment = runtime.logging.environment;
+        let public_url = parse_public_url(environment, lookup)?;
+        let email = EmailConfig::from_lookup(environment, lookup)?;
+        let email_payload_key = EmailPayloadKeyConfig::from_lookup(environment, lookup)?;
+        Self::assemble(runtime, public_url, email, email_payload_key, lookup)
+    }
+
+    fn assemble(
+        runtime: RuntimeConfig,
+        public_url: String,
+        email: EmailConfig,
+        email_payload_key: EmailPayloadKeyConfig,
+        lookup: EnvLookup<'_>,
+    ) -> Result<Self, ConfigError> {
+        Ok(Self {
+            runtime,
+            public_url,
+            email,
+            email_payload_key,
+            poll_interval_milliseconds: parse_u64(
+                lookup,
+                "OUTBOX_POLL_INTERVAL_MS",
+                Some(1_000),
+                100,
+            )?,
+            outbox_lease_seconds: parse_u64(lookup, "OUTBOX_LEASE_SECONDS", Some(60), 5)?,
+            outbox_batch_size: parse_u32(lookup, "OUTBOX_BATCH_SIZE", 10, 1)?,
+            outbox_retention_days: parse_u32(lookup, "OUTBOX_RETENTION_DAYS", 7, 1)?,
+        })
+    }
+}
+
+fn parse_public_url(
+    environment: Environment,
+    lookup: EnvLookup<'_>,
+) -> Result<String, ConfigError> {
+    let production = environment == Environment::Production;
+    let public_url = match lookup_optional(lookup, "APP_PUBLIC_URL") {
+        Some(raw) => validate_public_url(&raw)?,
+        None if production => return Err(ConfigError::Missing("APP_PUBLIC_URL")),
+        None => validate_public_url(DEV_DEFAULT_PUBLIC_URL)?,
+    };
+    if production && !public_url.starts_with("https://") {
+        return Err(invalid(
+            "APP_PUBLIC_URL",
+            "must use https:// when APP_ENV=production",
+        ));
+    }
+    Ok(public_url)
 }
 
 #[cfg(test)]
@@ -673,6 +831,11 @@ mod tests {
             ("SESSION_ABSOLUTE_TIMEOUT_SECONDS", "28800"),
             ("EMAIL_SMTP_URL", "smtps://smtp.example.test:465"),
             ("EMAIL_FROM", "OMICX <no-reply@omicx.example>"),
+            ("EMAIL_PAYLOAD_ENCRYPTION_KEY_ID", "prod-key-v1"),
+            (
+                "EMAIL_PAYLOAD_ENCRYPTION_KEY",
+                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+            ),
         ]
     }
 
@@ -726,6 +889,19 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, ConfigError::Missing("EMAIL_SMTP_URL"));
 
+        let mut missing_payload_key = production_overrides();
+        missing_payload_key.retain(|(key, _)| *key != "EMAIL_PAYLOAD_ENCRYPTION_KEY");
+        missing_payload_key.retain(|(key, _)| *key != "EMAIL_PAYLOAD_ENCRYPTION_KEY_ID");
+        assert_eq!(
+            parse_api(&missing_payload_key).unwrap_err(),
+            ConfigError::Missing("EMAIL_PAYLOAD_ENCRYPTION_KEY_ID")
+        );
+        missing_payload_key.push(("EMAIL_PAYLOAD_ENCRYPTION_KEY_ID", "prod-key-v1"));
+        assert_eq!(
+            parse_api(&missing_payload_key).unwrap_err(),
+            ConfigError::Missing("EMAIL_PAYLOAD_ENCRYPTION_KEY")
+        );
+
         let mut overrides = production_overrides();
         overrides.push(("LOG_FORMAT", "pretty"));
         let error = parse_api(&overrides).unwrap_err();
@@ -747,6 +923,8 @@ mod tests {
         assert_eq!(config.session_idle_timeout_seconds, 1200);
         assert_eq!(config.session_absolute_timeout_seconds, 28800);
         assert_eq!(config.email.from, "OMICX <no-reply@omicx.example>");
+        assert_eq!(config.email_payload_key.key_id, "prod-key-v1");
+        assert!(!format!("{config:?}").contains("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="));
 
         let mut starttls = production_overrides();
         starttls.retain(|(key, _)| *key != "EMAIL_SMTP_URL");

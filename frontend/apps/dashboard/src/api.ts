@@ -1,17 +1,37 @@
 import type {
   AcceptedResponse,
+  AcceptInvitationRequest,
+  AcceptInvitationResponse,
+  AssignSupervisorRequest,
+  AssignTeamMembershipRequest,
+  ClientBusinessResponse,
+  CreateClientBusinessRequest,
+  CreateInvitationRequest,
   CreateOrganizationData,
   CreateOrganizationRequest,
+  CreateTeamRequest,
   ErrorResponse,
   ForgotPasswordRequest,
+  InvitationPreviewResponse,
+  InvitationResponse,
   LoginData,
   LoginRequest,
   LogoutData,
   MeData,
+  MembershipResponse,
+  MembershipRole,
+  MembershipState,
   RegisterRequest,
   ResendVerificationRequest,
   ResetPasswordRequest,
   StatusResponse,
+  SupervisorAssignmentResponse,
+  TeamMembershipResponse,
+  TeamResponse,
+  UpdateClientBusinessRequest,
+  UpdateMembershipRoleRequest,
+  UpdateMembershipStateRequest,
+  UpdateTeamRequest,
   VerifyEmailRequest,
 } from '@omicx/api-client';
 import { API_ROUTES } from '@omicx/api-client';
@@ -97,6 +117,13 @@ function post<T>(path: string, body?: unknown): Promise<T> {
   });
 }
 
+function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
 export function registerAccount(input: RegisterRequest): Promise<AcceptedResponse> {
   return post<AcceptedResponse>(API_ROUTES.register, input);
 }
@@ -133,4 +160,132 @@ export function createOrganization(
   input: CreateOrganizationRequest,
 ): Promise<CreateOrganizationData> {
   return post<CreateOrganizationData>(API_ROUTES.organizations, input);
+}
+
+export function listClientBusinesses(): Promise<ClientBusinessResponse[]> {
+  return request<ClientBusinessResponse[]>(API_ROUTES.clientBusinesses);
+}
+
+export function createClientBusiness(
+  input: CreateClientBusinessRequest,
+): Promise<ClientBusinessResponse> {
+  return post<ClientBusinessResponse>(API_ROUTES.clientBusinesses, input);
+}
+
+export function getClientBusiness(id: string): Promise<ClientBusinessResponse> {
+  return request<ClientBusinessResponse>(`${API_ROUTES.clientBusinesses}/${id}`);
+}
+
+export function updateClientBusiness(
+  id: string,
+  input: UpdateClientBusinessRequest,
+): Promise<ClientBusinessResponse> {
+  return send<ClientBusinessResponse>('PATCH', `${API_ROUTES.clientBusinesses}/${id}`, input);
+}
+
+export function listTeams(clientBusinessId?: string): Promise<TeamResponse[]> {
+  const query = clientBusinessId
+    ? `?client_business_id=${encodeURIComponent(clientBusinessId)}`
+    : '';
+  return request<TeamResponse[]>(`${API_ROUTES.teams}${query}`);
+}
+
+export function createTeam(
+  clientBusinessId: string,
+  input: CreateTeamRequest,
+): Promise<TeamResponse> {
+  return post<TeamResponse>(`${API_ROUTES.clientBusinesses}/${clientBusinessId}/teams`, input);
+}
+
+export function getTeam(id: string): Promise<TeamResponse> {
+  return request<TeamResponse>(`${API_ROUTES.teams}/${id}`);
+}
+
+export function updateTeam(id: string, input: UpdateTeamRequest): Promise<TeamResponse> {
+  return send<TeamResponse>('PATCH', `${API_ROUTES.teams}/${id}`, input);
+}
+
+export function listTeamMemberships(teamId: string): Promise<TeamMembershipResponse[]> {
+  return request<TeamMembershipResponse[]>(`${API_ROUTES.teams}/${teamId}/memberships`);
+}
+
+export function assignTeamMembership(
+  teamId: string,
+  input: AssignTeamMembershipRequest,
+): Promise<TeamMembershipResponse> {
+  return post<TeamMembershipResponse>(`${API_ROUTES.teams}/${teamId}/memberships`, input);
+}
+
+export function deactivateTeamMembership(id: string): Promise<TeamMembershipResponse> {
+  return post<TeamMembershipResponse>(`${API_ROUTES.teamMemberships}/${id}/deactivate`);
+}
+
+export function listMemberships(): Promise<MembershipResponse[]> {
+  return request<MembershipResponse[]>(API_ROUTES.memberships);
+}
+
+export function updateMembershipRole(
+  membershipId: string,
+  role: MembershipRole,
+): Promise<MembershipResponse> {
+  const input: UpdateMembershipRoleRequest = { role };
+  return send<MembershipResponse>('PATCH', `${API_ROUTES.memberships}/${membershipId}/role`, input);
+}
+
+export function updateMembershipState(
+  membershipId: string,
+  state: MembershipState,
+): Promise<MembershipResponse> {
+  const input: UpdateMembershipStateRequest = { state };
+  return send<MembershipResponse>(
+    'PATCH',
+    `${API_ROUTES.memberships}/${membershipId}/state`,
+    input,
+  );
+}
+
+export function listInvitations(): Promise<InvitationResponse[]> {
+  return request<InvitationResponse[]>(API_ROUTES.invitations);
+}
+
+export function createInvitation(input: CreateInvitationRequest): Promise<InvitationResponse> {
+  return post<InvitationResponse>(API_ROUTES.invitations, input);
+}
+
+export function resendInvitation(id: string): Promise<InvitationResponse> {
+  return post<InvitationResponse>(`${API_ROUTES.invitations}/${id}/resend`);
+}
+
+export function revokeInvitation(id: string): Promise<InvitationResponse> {
+  return post<InvitationResponse>(`${API_ROUTES.invitations}/${id}/revoke`);
+}
+
+export function previewInvitation(token: string): Promise<InvitationPreviewResponse> {
+  return post<InvitationPreviewResponse>(API_ROUTES.invitationPreview, { token });
+}
+
+export function acceptInvitation(
+  input: AcceptInvitationRequest,
+): Promise<AcceptInvitationResponse> {
+  return post<AcceptInvitationResponse>(API_ROUTES.invitationAccept, input);
+}
+
+export function listSupervisorAssignments(): Promise<SupervisorAssignmentResponse[]> {
+  return request<SupervisorAssignmentResponse[]>(API_ROUTES.supervisorAssignments);
+}
+
+export function assignSupervisor(
+  input: AssignSupervisorRequest,
+): Promise<SupervisorAssignmentResponse> {
+  return post<SupervisorAssignmentResponse>(API_ROUTES.supervisorAssignments, input);
+}
+
+export function removeSupervisorAssignment(
+  membershipId: string,
+  clientBusinessId: string,
+): Promise<{ status: string }> {
+  return send<{ status: string }>(
+    'DELETE',
+    `${API_ROUTES.supervisorAssignments}/${membershipId}/${clientBusinessId}`,
+  );
 }

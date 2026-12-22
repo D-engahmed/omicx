@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { createMemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { AuthProvider, useAuth } from './auth';
 import { appRoutes } from './router';
 
 interface RecordedRequest {
@@ -17,7 +18,9 @@ interface MockApiResponse {
   body: unknown;
 }
 
-type MockHandler = (request: RecordedRequest) => MockApiResponse | undefined;
+type MockHandler = (
+  request: RecordedRequest,
+) => MockApiResponse | 'network-error' | Promise<MockApiResponse> | undefined;
 
 function fakeResponse(status: number, body: unknown): Response {
   const text = JSON.stringify(body);
@@ -44,9 +47,12 @@ function installFetch(handler: MockHandler) {
       credentials: init?.credentials,
     };
     requests.push(request);
-    const response = handler(request);
+    const response = await handler(request);
     if (response === undefined) {
       throw new Error(`Unexpected fetch: ${method} ${path}`);
+    }
+    if (response === 'network-error') {
+      throw new TypeError('Failed to fetch');
     }
     return fakeResponse(response.status, response.body);
   });
@@ -57,7 +63,30 @@ function installFetch(handler: MockHandler) {
 function renderRoute(path: string, options: { strict?: boolean } = {}) {
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   const tree = <App router={router} />;
-  return render(options.strict ? <StrictMode>{tree}</StrictMode> : tree);
+  render(options.strict ? <StrictMode>{tree}</StrictMode> : tree);
+  return { router };
+}
+
+function SessionProbe() {
+  const { state, refresh } = useAuth();
+  const [returned, setReturned] = useState('idle');
+
+  async function handleRefresh() {
+    const next = await refresh();
+    setReturned(next.status);
+  }
+
+  return (
+    <div>
+      <span data-testid="session-status">{state.status}</span>
+      <span data-testid="session-email">{state.account?.email ?? 'none'}</span>
+      <span data-testid="session-error">{state.sessionError ?? 'none'}</span>
+      <span data-testid="session-returned">{returned}</span>
+      <button type="button" onClick={() => void handleRefresh()}>
+        Refresh session
+      </button>
+    </div>
+  );
 }
 
 const unauthorized: MockApiResponse = {
@@ -262,7 +291,7 @@ describe('OMICX identity and organization dashboard', () => {
     ).toEqual({ email: 'new.owner@example.com' });
   });
 
-  it('verifies an email token exactly once even under StrictMode', async () => {
+  it('verifies an email token exactly once even under StrictMode and clears it from the URL', async () => {
     const { requests } = installFetch((request) => {
       if (request.path === '/api/v1/me') {
         return unauthorized;
@@ -273,16 +302,35 @@ describe('OMICX identity and organization dashboard', () => {
       return undefined;
     });
 
-    renderRoute('/verify-email?token=verification-token', { strict: true });
+    const { router } = renderRoute('/verify-email?token=verification-token', { strict: true });
 
     expect(
       await screen.findByText('Your email address is verified. You can sign in now.'),
     ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/verify-email');
+    expect(router.state.location.search).toBe('');
+    expect(router.state.historyAction).toBe('REPLACE');
     const verificationRequests = requests.filter(
       (request) => request.path === '/api/v1/auth/verify-email',
     );
     expect(verificationRequests).toHaveLength(1);
     expect(verificationRequests[0].body).toEqual({ token: 'verification-token' });
+  });
+
+  it('handles verification links with a missing token without calling the API', async () => {
+    const { requests } = installFetch((request) => {
+      if (request.path === '/api/v1/me') {
+        return unauthorized;
+      }
+      return undefined;
+    });
+
+    renderRoute('/verify-email');
+
+    expect(
+      await screen.findByText('This verification link is missing its token. Request a new email.'),
+    ).toBeInTheDocument();
+    expect(requests.some((request) => request.path === '/api/v1/auth/verify-email')).toBe(false);
   });
 
   it('starts password recovery with a generic response', async () => {
@@ -325,11 +373,13 @@ describe('OMICX identity and organization dashboard', () => {
       return undefined;
     });
 
-    renderRoute('/reset-password?token=reset-token');
+    const { router } = renderRoute('/reset-password?token=reset-token');
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Choose a new password' }),
     ).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+    expect(router.state.historyAction).toBe('REPLACE');
     fireEvent.change(screen.getByLabelText('New password'), {
       target: { value: 'Replacement Password 43' },
     });
@@ -388,6 +438,142 @@ describe('OMICX identity and organization dashboard', () => {
     expect(requests.find((request) => request.path === '/api/v1/organizations')?.body).toEqual({
       name: 'Northwind Support',
     });
+  });
+
+  it('keeps the protected route and offers retry when session restoration is temporarily unavailable', async () => {
+    let meCalls = 0;
+    const { requests } = installFetch((request) => {
+      if (request.path === '/api/v1/me') {
+        meCalls += 1;
+        if (meCalls === 1) {
+          return {
+            status: 503,
+            body: { error: { code: 'unavailable', message: 'Service unavailable' } },
+          };
+        }
+        return {
+          status: 200,
+          body: { account: verifiedAccount, membership: activeMembership, permissions: [] },
+        };
+      }
+      return undefined;
+    });
+
+    const { router } = renderRoute('/dashboard');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'We could not verify your session' }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/dashboard');
+    expect(screen.queryByRole('heading', { level: 1, name: 'Sign in' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry session check' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Northwind Support' }),
+    ).toBeInTheDocument();
+    expect(requests.filter((request) => request.path === '/api/v1/me')).toHaveLength(2);
+  });
+
+  it('treats a network failure during session restoration as temporary, not anonymous', async () => {
+    installFetch((request) => {
+      if (request.path === '/api/v1/me') {
+        return 'network-error';
+      }
+      return undefined;
+    });
+
+    const { router } = renderRoute('/dashboard');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'We could not verify your session' }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/dashboard');
+    expect(screen.queryByRole('heading', { level: 1, name: 'Sign in' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Unable to reach the server. Check your connection and try again.'),
+    ).toBeInTheDocument();
+  });
+
+  it('preserves an authenticated session and returns authenticated when refresh fails temporarily', async () => {
+    let meCalls = 0;
+    installFetch((request) => {
+      if (request.path === '/api/v1/me') {
+        meCalls += 1;
+        if (meCalls === 1) {
+          return {
+            status: 200,
+            body: { account: verifiedAccount, membership: activeMembership, permissions: [] },
+          };
+        }
+        return {
+          status: 500,
+          body: { error: { code: 'server_error', message: 'Temporary failure' } },
+        };
+      }
+      return undefined;
+    });
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/probe',
+          element: (
+            <AuthProvider>
+              <SessionProbe />
+            </AuthProvider>
+          ),
+        },
+      ],
+      { initialEntries: ['/probe'] },
+    );
+    render(<App router={router} />);
+
+    expect(await screen.findByTestId('session-status')).toHaveTextContent('authenticated');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh session' }));
+
+    expect(await screen.findByTestId('session-returned')).not.toHaveTextContent('idle');
+    expect(screen.getByTestId('session-returned')).toHaveTextContent('authenticated');
+    expect(screen.getByTestId('session-status')).toHaveTextContent('authenticated');
+    expect(screen.getByTestId('session-email')).toHaveTextContent('owner@example.com');
+    expect(screen.getByTestId('session-error')).not.toHaveTextContent('none');
+  });
+
+  it('clears the authenticated state only when refresh receives HTTP 401', async () => {
+    let meCalls = 0;
+    installFetch((request) => {
+      if (request.path === '/api/v1/me') {
+        meCalls += 1;
+        if (meCalls === 1) {
+          return {
+            status: 200,
+            body: { account: verifiedAccount, membership: activeMembership, permissions: [] },
+          };
+        }
+        return unauthorized;
+      }
+      return undefined;
+    });
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/probe',
+          element: (
+            <AuthProvider>
+              <SessionProbe />
+            </AuthProvider>
+          ),
+        },
+      ],
+      { initialEntries: ['/probe'] },
+    );
+    render(<App router={router} />);
+
+    expect(await screen.findByTestId('session-status')).toHaveTextContent('authenticated');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh session' }));
+
+    expect(await screen.findByTestId('session-returned')).toHaveTextContent('anonymous');
+    expect(screen.getByTestId('session-status')).toHaveTextContent('anonymous');
+    expect(screen.getByTestId('session-email')).toHaveTextContent('none');
   });
 
   it('signs out through the server and returns to the sign-in page', async () => {

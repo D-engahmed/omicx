@@ -20,6 +20,7 @@ pub enum EmailError {
 pub enum EmailKind {
     Verification,
     PasswordReset,
+    Invitation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,15 @@ pub struct CapturedEmail {
 pub trait EmailSender: Send + Sync {
     async fn send_verification_email(&self, to: &str, token: &str) -> Result<(), EmailError>;
     async fn send_password_reset_email(&self, to: &str, token: &str) -> Result<(), EmailError>;
+
+    async fn send_invitation_email(
+        &self,
+        _to: &str,
+        _token: &str,
+        _organization_name: &str,
+    ) -> Result<(), EmailError> {
+        Err(EmailError::DeliveryFailed)
+    }
 }
 
 fn build_link(public_url: &str, path: &str, token: &str) -> String {
@@ -106,6 +116,20 @@ impl EmailSender for SmtpEmailSender {
         );
         self.deliver(to, "Reset your OMICX password", body).await
     }
+
+    async fn send_invitation_email(
+        &self,
+        to: &str,
+        token: &str,
+        organization_name: &str,
+    ) -> Result<(), EmailError> {
+        let link = build_link(&self.public_url, "/accept-invitation", token);
+        let body = format!(
+            "You have been invited to join {organization_name} on OMICX.\n\nAccept the invitation by opening this link:\n{link}\n\nThis invitation expires in 7 days and can be used once.\nIf you were not expecting this invitation, you can ignore this email.\n"
+        );
+        self.deliver(to, "You have been invited to OMICX", body)
+            .await
+    }
 }
 
 #[derive(Clone, Default)]
@@ -152,6 +176,17 @@ impl EmailSender for CapturingEmailSender {
 
     async fn send_password_reset_email(&self, to: &str, token: &str) -> Result<(), EmailError> {
         self.capture(EmailKind::PasswordReset, to, token, "/reset-password")
+            .await;
+        Ok(())
+    }
+
+    async fn send_invitation_email(
+        &self,
+        to: &str,
+        token: &str,
+        _organization_name: &str,
+    ) -> Result<(), EmailError> {
+        self.capture(EmailKind::Invitation, to, token, "/accept-invitation")
             .await;
         Ok(())
     }

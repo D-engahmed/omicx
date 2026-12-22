@@ -10,8 +10,8 @@ use sqlx::PgPool;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::audit;
 use crate::crypto::{generate_opaque_token, sha256_base64};
-use crate::email::EmailSender;
 use crate::error::ApiError;
 use crate::identity::password::PasswordService;
 use crate::identity::validation::{normalize_email, validate_password};
@@ -19,6 +19,10 @@ use crate::identity::{
     self, AccountProfile, TOKEN_PURPOSE_EMAIL_VERIFICATION, TOKEN_PURPOSE_PASSWORD_RESET,
 };
 use crate::memberships::MembershipSummary;
+use crate::outbox::{
+    OUTBOX_KIND_EMAIL_VERIFICATION, OUTBOX_KIND_PASSWORD_RESET, OutboxCipher, OutboxPayload,
+    enqueue_email,
+};
 use crate::rate_limit::{RateLimitAction, enforce_rate_limit};
 
 pub const SESSION_COOKIE_NAME: &str = "__Host-omicx_session";
@@ -144,10 +148,39 @@ pub struct AccountSummary {
 pub struct MeResponse {
     pub account: AccountSummary,
     pub membership: Option<MembershipSummary>,
+    /// Permissions evaluated by the server from the occupying Membership.
+    /// The dashboard must use this list instead of trusting local role logic.
+    pub permissions: Vec<crate::authorization::Permission>,
 }
 
 impl From<AccountProfile> for MeResponse {
     fn from(profile: AccountProfile) -> Self {
+        let permissions = profile
+            .membership
+            .as_ref()
+            .map(|membership| {
+                use crate::authorization::Permission;
+                [
+                    Permission::ViewWorkspace,
+                    Permission::ViewClientBusinesses,
+                    Permission::ManageClientBusinesses,
+                    Permission::ViewTeams,
+                    Permission::ManageTeams,
+                    Permission::ViewTeamMemberships,
+                    Permission::ManageTeamMemberships,
+                    Permission::ViewMemberships,
+                    Permission::ManageMembershipRole,
+                    Permission::ManageMembershipState,
+                    Permission::ViewInvitations,
+                    Permission::ManageInvitations,
+                    Permission::ManageSupervisorAssignments,
+                    Permission::AcceptInvitation,
+                ]
+                .into_iter()
+                .filter(|permission| permission.is_allowed(membership.role))
+                .collect()
+            })
+            .unwrap_or_default();
         Self {
             account: AccountSummary {
                 id: profile.id,
@@ -155,6 +188,7 @@ impl From<AccountProfile> for MeResponse {
                 email_verified: profile.email_verified,
             },
             membership: profile.membership,
+            permissions,
         }
     }
 }
@@ -170,7 +204,7 @@ pub struct AuthService {
     pool: PgPool,
     cache: Cache,
     password_service: PasswordService,
-    email_sender: Arc<dyn EmailSender>,
+    outbox_cipher: Arc<OutboxCipher>,
     security: Arc<SecurityConfig>,
 }
 
@@ -179,14 +213,14 @@ impl AuthService {
         pool: PgPool,
         cache: Cache,
         password_service: PasswordService,
-        email_sender: Arc<dyn EmailSender>,
+        outbox_cipher: Arc<OutboxCipher>,
         security: Arc<SecurityConfig>,
     ) -> Self {
         Self {
             pool,
             cache,
             password_service,
-            email_sender,
+            outbox_cipher,
             security,
         }
     }
@@ -238,19 +272,40 @@ impl AuthService {
                 .await
                 .map_err(|_| ApiError::internal())?;
 
+                enqueue_email(
+                    &mut transaction,
+                    &self.outbox_cipher,
+                    OUTBOX_KIND_EMAIL_VERIFICATION,
+                    user_account_id,
+                    Some(user_account_id),
+                    None,
+                    &OutboxPayload {
+                        recipient: email.clone(),
+                        token,
+                        organization_name: None,
+                    },
+                    i32::try_from(EMAIL_VERIFICATION_TTL_SECONDS)
+                        .map_err(|_| ApiError::internal())?,
+                )
+                .await
+                .map_err(|_| ApiError::internal())?;
+
+                audit::record_event(
+                    &mut transaction,
+                    None,
+                    "account_registration_accepted",
+                    Some("user_account"),
+                    Some(user_account_id),
+                    "success",
+                    serde_json::json!({}),
+                )
+                .await
+                .map_err(|_| ApiError::internal())?;
+
                 transaction
                     .commit()
                     .await
                     .map_err(|_| ApiError::internal())?;
-
-                if self
-                    .email_sender
-                    .send_verification_email(&email, &token)
-                    .await
-                    .is_err()
-                {
-                    tracing::warn!("verification email delivery failed");
-                }
 
                 Ok(AcceptedResponse::generic(
                     "If this address can be registered, a verification email has been sent.",
@@ -306,7 +361,7 @@ impl AuthService {
             source,
         )
         .await?;
-        let (email, normalized_email) = normalized.map_err(ApiError::validation)?;
+        let (_, normalized_email) = normalized.map_err(ApiError::validation)?;
 
         let generic = AcceptedResponse::generic(
             "If an unverified account exists for this address, a new verification email has been sent.",
@@ -340,19 +395,27 @@ impl AuthService {
         .await
         .map_err(|_| ApiError::internal())?;
 
+        enqueue_email(
+            &mut transaction,
+            &self.outbox_cipher,
+            OUTBOX_KIND_EMAIL_VERIFICATION,
+            account.user_account_id,
+            Some(account.user_account_id),
+            None,
+            &OutboxPayload {
+                recipient: account.email.clone(),
+                token,
+                organization_name: None,
+            },
+            i32::try_from(EMAIL_VERIFICATION_TTL_SECONDS).map_err(|_| ApiError::internal())?,
+        )
+        .await
+        .map_err(|_| ApiError::internal())?;
+
         transaction
             .commit()
             .await
             .map_err(|_| ApiError::internal())?;
-
-        if self
-            .email_sender
-            .send_verification_email(&email, &token)
-            .await
-            .is_err()
-        {
-            tracing::warn!("verification email delivery failed");
-        }
 
         Ok(generic)
     }
@@ -386,30 +449,40 @@ impl AuthService {
 
         if password.is_empty() {
             verify_dummy_offload(&self.password_service, password).await?;
+            self.record_login_failure(None, &normalized_email, source)
+                .await;
             return Err(ApiError::invalid_credentials());
         }
 
-        let Some(account) = identity::find_account_by_email(&self.pool, &normalized_email)
+        let Some(account) = identity::find_login_account_by_email(&self.pool, &normalized_email)
             .await
             .map_err(|_| ApiError::internal())?
         else {
             verify_dummy_offload(&self.password_service, password).await?;
+            self.record_login_failure(None, &normalized_email, source)
+                .await;
             return Err(ApiError::invalid_credentials());
         };
 
         if !verify_password_offload(&self.password_service, password, &account.password_hash)
             .await?
         {
+            self.record_login_failure(Some(account.user_account_id), &normalized_email, source)
+                .await;
             return Err(ApiError::invalid_credentials());
         }
 
         if !account.email_verified {
             tracing::debug!(reason = "unverified", "login rejected");
+            self.record_login_failure(Some(account.user_account_id), &normalized_email, source)
+                .await;
             return Err(ApiError::invalid_credentials());
         }
 
         if matches!(account.membership_state.as_deref(), Some("suspended")) {
             tracing::debug!(reason = "suspended_membership", "login rejected");
+            self.record_login_failure(Some(account.user_account_id), &normalized_email, source)
+                .await;
             return Err(ApiError::invalid_credentials());
         }
 
@@ -417,6 +490,8 @@ impl AuthService {
             && state != "active"
         {
             tracing::debug!(reason = "invalid_membership_state", "login rejected");
+            self.record_login_failure(Some(account.user_account_id), &normalized_email, source)
+                .await;
             return Err(ApiError::invalid_credentials());
         }
 
@@ -438,6 +513,18 @@ impl AuthService {
         .await
         .map_err(|_| ApiError::internal())?;
 
+        audit::record_event(
+            &mut transaction,
+            None,
+            "login_succeeded",
+            Some("user_account"),
+            Some(account.user_account_id),
+            "success",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(|_| ApiError::internal())?;
+
         transaction
             .commit()
             .await
@@ -447,6 +534,33 @@ impl AuthService {
             response: StatusResponse::new("authenticated"),
             session_token,
         })
+    }
+
+    async fn record_login_failure(
+        &self,
+        account_id: Option<Uuid>,
+        normalized_email: &str,
+        source: &str,
+    ) {
+        let metadata = serde_json::json!({
+            "email_hash": audit::hashed_identifier(normalized_email),
+            "source_hash": audit::hashed_identifier(source)
+        });
+        if audit::record_unauthenticated_event(
+            &self.pool,
+            account_id,
+            None,
+            "login_failed",
+            Some("user_account"),
+            account_id,
+            "failure",
+            metadata,
+        )
+        .await
+        .is_err()
+        {
+            tracing::error!("failed to write login failure audit event");
+        }
     }
 
     pub async fn logout(&self, session_token: Option<&str>) -> Result<StatusResponse, ApiError> {
@@ -511,10 +625,19 @@ impl AuthService {
             .await
             .map_err(|_| ApiError::internal())?
         else {
+            record_password_reset_request_failure(&self.pool, None, &normalized_email, source)
+                .await;
             return Ok(generic);
         };
 
         if !account.email_verified {
+            record_password_reset_request_failure(
+                &self.pool,
+                Some(account.user_account_id),
+                &normalized_email,
+                source,
+            )
+            .await;
             return Ok(generic);
         }
 
@@ -535,19 +658,39 @@ impl AuthService {
         .await
         .map_err(|_| ApiError::internal())?;
 
+        enqueue_email(
+            &mut transaction,
+            &self.outbox_cipher,
+            OUTBOX_KIND_PASSWORD_RESET,
+            account.user_account_id,
+            Some(account.user_account_id),
+            None,
+            &OutboxPayload {
+                recipient: account.email.clone(),
+                token,
+                organization_name: None,
+            },
+            i32::try_from(PASSWORD_RESET_TTL_SECONDS).map_err(|_| ApiError::internal())?,
+        )
+        .await
+        .map_err(|_| ApiError::internal())?;
+
+        audit::record_event(
+            &mut transaction,
+            None,
+            "password_reset_requested",
+            Some("user_account"),
+            Some(account.user_account_id),
+            "success",
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(|_| ApiError::internal())?;
+
         transaction
             .commit()
             .await
             .map_err(|_| ApiError::internal())?;
-
-        if self
-            .email_sender
-            .send_password_reset_email(&account.email, &token)
-            .await
-            .is_err()
-        {
-            tracing::warn!("password reset email delivery failed");
-        }
 
         Ok(generic)
     }
@@ -586,6 +729,33 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
         sqlx::Error::Database(database_error)
             if database_error.code().as_deref() == Some("23505")
     )
+}
+
+async fn record_password_reset_request_failure(
+    pool: &PgPool,
+    actor_account_id: Option<Uuid>,
+    normalized_email: &str,
+    source: &str,
+) {
+    let metadata = serde_json::json!({
+        "email_hash": audit::hashed_identifier(normalized_email),
+        "source_hash": audit::hashed_identifier(source)
+    });
+    if audit::record_unauthenticated_event(
+        pool,
+        actor_account_id,
+        None,
+        "password_reset_requested",
+        Some("user_account"),
+        actor_account_id,
+        "failure",
+        metadata,
+    )
+    .await
+    .is_err()
+    {
+        tracing::error!("failed to write password reset request audit event");
+    }
 }
 
 async fn hash_password_offload(

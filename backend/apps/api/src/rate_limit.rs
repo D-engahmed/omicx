@@ -11,6 +11,8 @@ pub enum RateLimitAction {
     ResendVerification,
     ForgotPassword,
     ResetPassword,
+    InvitationPreview,
+    InvitationAccept,
 }
 
 impl RateLimitAction {
@@ -22,6 +24,8 @@ impl RateLimitAction {
             Self::ResendVerification => "resend_verification",
             Self::ForgotPassword => "forgot_password",
             Self::ResetPassword => "reset_password",
+            Self::InvitationPreview => "invitation_preview",
+            Self::InvitationAccept => "invitation_accept",
         }
     }
 
@@ -45,6 +49,8 @@ impl RateLimitAction {
                 RateLimitRule::account(5, 60 * 60),
             ],
             Self::ResetPassword => vec![RateLimitRule::source(60, 15 * 60)],
+            Self::InvitationPreview => vec![RateLimitRule::source(120, 15 * 60)],
+            Self::InvitationAccept => vec![RateLimitRule::source(60, 15 * 60)],
         }
     }
 }
@@ -152,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn every_sensitive_action_has_bounded_source_and_account_limits() {
+    fn every_sensitive_action_has_bounded_limits_with_source_budget() {
         for action in [
             RateLimitAction::Register,
             RateLimitAction::Login,
@@ -160,6 +166,8 @@ mod tests {
             RateLimitAction::ResendVerification,
             RateLimitAction::ForgotPassword,
             RateLimitAction::ResetPassword,
+            RateLimitAction::InvitationPreview,
+            RateLimitAction::InvitationAccept,
         ] {
             let rules = action.limits();
             assert!(!rules.is_empty());

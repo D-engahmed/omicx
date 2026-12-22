@@ -5,6 +5,7 @@ use std::time::Duration;
 use omicx_api::auth::SecurityConfig;
 use omicx_api::email::{EmailSender, SmtpEmailSender};
 use omicx_api::identity::password::PasswordService;
+use omicx_api::outbox::OutboxCipher;
 use omicx_api::{AppState, build_router, serve_with_shutdown};
 use omicx_runtime::cache::{Cache, CacheHealth};
 use omicx_runtime::config::ApiConfig;
@@ -59,6 +60,7 @@ async fn run() -> Result<(), RuntimeError> {
         config.session_idle_timeout_seconds,
         config.session_absolute_timeout_seconds,
     ));
+    let outbox_cipher = Arc::new(OutboxCipher::from_config(&config.email_payload_key));
 
     let state = AppState {
         database: pool.clone(),
@@ -66,6 +68,7 @@ async fn run() -> Result<(), RuntimeError> {
         request_timeout: Duration::from_secs(config.request_timeout_seconds),
         security,
         email_sender,
+        outbox_cipher,
         password_service,
     };
     let app = build_router(state, &config.cors_allowed_origins);

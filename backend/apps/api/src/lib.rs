@@ -1,11 +1,15 @@
+pub mod audit;
 pub mod auth;
+pub mod authorization;
 pub mod crypto;
 pub mod email;
 pub mod error;
 pub mod identity;
 pub mod memberships;
 pub mod organizations;
+pub mod outbox;
 pub mod rate_limit;
+pub mod workspace;
 
 use std::any::Any;
 use std::future::{Future, IntoFuture};
@@ -17,7 +21,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use omicx_runtime::cache::Cache;
 use omicx_runtime::database;
@@ -37,6 +41,7 @@ use crate::auth::handlers as auth_handlers;
 use crate::auth::middleware as auth_middleware;
 use crate::email::EmailSender;
 use crate::identity::password::PasswordService;
+use crate::outbox::OutboxCipher;
 
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
 pub const CORRELATION_ID_HEADER: &str = "x-correlation-id";
@@ -48,6 +53,7 @@ pub struct AppState {
     pub request_timeout: Duration,
     pub security: Arc<SecurityConfig>,
     pub email_sender: Arc<dyn EmailSender>,
+    pub outbox_cipher: Arc<OutboxCipher>,
     pub password_service: PasswordService,
 }
 
@@ -79,7 +85,7 @@ pub struct ReadyResponse {
     info(
         title = "OMICX API",
         version = "0.1.0",
-        description = "OMICX API. Step 02 implements identity, authentication, server-managed sessions, password recovery, and initial BPO Organization bootstrap.",
+        description = "OMICX API. Step 02 secured identity, authentication, server-managed sessions, password recovery, encrypted outbox, and BPO Organization bootstrap. Step 03 adds Organization Workspace and Access Management.",
         license(name = "UNLICENSED")
     ),
     paths(
@@ -93,7 +99,33 @@ pub struct ReadyResponse {
         crate::auth::handlers::me,
         crate::auth::handlers::forgot_password,
         crate::auth::handlers::reset_password,
-        crate::organizations::create_organization
+        crate::organizations::create_organization,
+        crate::workspace::client_businesses::list_client_businesses,
+        crate::workspace::client_businesses::create_client_business,
+        crate::workspace::client_businesses::get_client_business,
+        crate::workspace::client_businesses::update_client_business,
+        crate::workspace::teams::list_all_teams,
+        crate::workspace::teams::list_teams,
+        crate::workspace::teams::create_team,
+        crate::workspace::teams::get_team,
+        crate::workspace::teams::update_team,
+        crate::workspace::memberships::list_memberships,
+        crate::workspace::memberships::get_membership,
+        crate::workspace::memberships::update_membership_role,
+        crate::workspace::memberships::update_membership_state,
+        crate::workspace::memberships::patch_membership,
+        crate::workspace::team_memberships::list_team_memberships,
+        crate::workspace::team_memberships::assign_team_membership,
+        crate::workspace::team_memberships::deactivate_team_membership,
+        crate::workspace::supervisor_assignments::list_supervisor_assignments,
+        crate::workspace::supervisor_assignments::assign_supervisor_client_business,
+        crate::workspace::supervisor_assignments::remove_supervisor_client_business,
+        crate::workspace::invitations::list_invitations,
+        crate::workspace::invitations::create_invitation,
+        crate::workspace::invitations::resend_invitation,
+        crate::workspace::invitations::revoke_invitation,
+        crate::workspace::invitations::preview_invitation,
+        crate::workspace::invitations::accept_invitation
     ),
     components(schemas(
         LiveResponse,
@@ -116,7 +148,29 @@ pub struct ReadyResponse {
         crate::memberships::MembershipState,
         crate::organizations::OrganizationSummary,
         crate::organizations::CreateOrganizationRequest,
-        crate::organizations::OrganizationBootstrapResponse
+        crate::organizations::OrganizationBootstrapResponse,
+        crate::authorization::Permission,
+        crate::workspace::ClientBusinessResponse,
+        crate::workspace::CreateClientBusinessRequest,
+        crate::workspace::UpdateClientBusinessRequest,
+        crate::workspace::TeamResponse,
+        crate::workspace::CreateTeamRequest,
+        crate::workspace::UpdateTeamRequest,
+        crate::workspace::MembershipResponse,
+        crate::workspace::UpdateMembershipRoleRequest,
+        crate::workspace::UpdateMembershipStateRequest,
+        crate::workspace::PatchMembershipRequest,
+        crate::workspace::TeamMembershipResponse,
+        crate::workspace::AssignTeamMembershipRequest,
+        crate::workspace::SupervisorAssignmentResponse,
+        crate::workspace::AssignSupervisorRequest,
+        crate::workspace::InvitationResponse,
+        crate::workspace::CreateInvitationRequest,
+        crate::workspace::PreviewInvitationRequest,
+        crate::workspace::InvitationPreviewResponse,
+        crate::workspace::AcceptInvitationRequest,
+        crate::workspace::AcceptInvitationResponse,
+        crate::workspace::WorkspaceOverviewResponse
     ))
 )]
 pub struct ApiDoc;
@@ -352,6 +406,14 @@ pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router 
         .route(
             "/api/v1/auth/password/reset",
             post(auth_handlers::reset_password),
+        )
+        .route(
+            "/api/v1/invitations/preview",
+            post(crate::workspace::invitations::preview_invitation),
+        )
+        .route(
+            "/api/v1/invitations/accept",
+            post(crate::workspace::invitations::accept_invitation),
         );
 
     let protected_api = Router::new()
@@ -359,6 +421,80 @@ pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router 
         .route(
             "/api/v1/organizations",
             post(organizations::create_organization),
+        )
+        .route(
+            "/api/v1/client-businesses",
+            get(crate::workspace::client_businesses::list_client_businesses)
+                .post(crate::workspace::client_businesses::create_client_business),
+        )
+        .route(
+            "/api/v1/client-businesses/{client_business_id}",
+            get(crate::workspace::client_businesses::get_client_business)
+                .patch(crate::workspace::client_businesses::update_client_business),
+        )
+        .route(
+            "/api/v1/client-businesses/{client_business_id}/teams",
+            get(crate::workspace::teams::list_teams).post(crate::workspace::teams::create_team),
+        )
+        .route(
+            "/api/v1/teams",
+            get(crate::workspace::teams::list_all_teams),
+        )
+        .route(
+            "/api/v1/teams/{team_id}",
+            get(crate::workspace::teams::get_team).patch(crate::workspace::teams::update_team),
+        )
+        .route(
+            "/api/v1/teams/{team_id}/memberships",
+            get(crate::workspace::team_memberships::list_team_memberships)
+                .post(crate::workspace::team_memberships::assign_team_membership),
+        )
+        .route(
+            "/api/v1/team-memberships/{team_membership_id}/deactivate",
+            post(crate::workspace::team_memberships::deactivate_team_membership),
+        )
+        .route(
+            "/api/v1/team-memberships/{team_membership_id}",
+            delete(crate::workspace::team_memberships::deactivate_team_membership),
+        )
+        .route(
+            "/api/v1/memberships",
+            get(crate::workspace::memberships::list_memberships),
+        )
+        .route(
+            "/api/v1/memberships/{membership_id}",
+            get(crate::workspace::memberships::get_membership)
+                .patch(crate::workspace::memberships::patch_membership),
+        )
+        .route(
+            "/api/v1/memberships/{membership_id}/role",
+            patch(crate::workspace::memberships::update_membership_role),
+        )
+        .route(
+            "/api/v1/memberships/{membership_id}/state",
+            patch(crate::workspace::memberships::update_membership_state),
+        )
+        .route(
+            "/api/v1/invitations",
+            get(crate::workspace::invitations::list_invitations)
+                .post(crate::workspace::invitations::create_invitation),
+        )
+        .route(
+            "/api/v1/invitations/{invitation_id}/resend",
+            post(crate::workspace::invitations::resend_invitation),
+        )
+        .route(
+            "/api/v1/invitations/{invitation_id}/revoke",
+            post(crate::workspace::invitations::revoke_invitation),
+        )
+        .route(
+            "/api/v1/supervisor-assignments",
+            get(crate::workspace::supervisor_assignments::list_supervisor_assignments)
+                .post(crate::workspace::supervisor_assignments::assign_supervisor_client_business),
+        )
+        .route(
+            "/api/v1/supervisor-assignments/{membership_id}/{client_business_id}",
+            delete(crate::workspace::supervisor_assignments::remove_supervisor_client_business),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

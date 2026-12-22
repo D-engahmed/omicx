@@ -105,7 +105,25 @@ export function BootScreen({ message }: { message: string }) {
   );
 }
 
-export function AuthLayout() {
+export function AuthLayout({ allowSignOut = false }: { allowSignOut?: boolean } = {}) {
+  const { signOut } = useAuth();
+  const navigate = useNavigate();
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function handleSignOut() {
+    setSignOutError(null);
+    setSigningOut(true);
+    try {
+      await signOut();
+      navigate('/login', { replace: true });
+    } catch (error) {
+      setSignOutError(describeError(error, 'Unable to sign out. Please try again.'));
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
   return (
     <div className="auth-shell">
       <aside className="auth-aside" aria-label="About OMICX">
@@ -145,11 +163,28 @@ export function AuthLayout() {
           <Link to="/" className="brand auth-mobile-brand" aria-label="OMICX home">
             <Brand decorative />
           </Link>
-          <Link to="/" className="auth-home-link">
-            <Icon name="arrow-right" size={15} className="auth-home-icon" />
-            Back to home
-          </Link>
+          <div className="auth-panel-actions">
+            {allowSignOut ? (
+              <button
+                className="button button-quiet auth-signout-button"
+                type="button"
+                onClick={() => void handleSignOut()}
+                disabled={signingOut}
+              >
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </button>
+            ) : null}
+            <Link to="/" className="auth-home-link">
+              <Icon name="arrow-right" size={15} className="auth-home-icon" />
+              Back to home
+            </Link>
+          </div>
         </div>
+        {signOutError !== null ? (
+          <p className="auth-signout-error" role="alert">
+            {signOutError}
+          </p>
+        ) : null}
         <main className="auth-main" id="main-content">
           <div className="auth-main-inner">
             <Outlet />

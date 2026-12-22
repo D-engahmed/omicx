@@ -440,6 +440,45 @@ describe('OMICX identity and organization dashboard', () => {
     });
   });
 
+  it('offers sign out with error recovery on onboarding for accounts without a membership', async () => {
+    let logoutAttempts = 0;
+    const { requests } = installFetch((request) => {
+      if (request.path === '/api/v1/me') {
+        return {
+          status: 200,
+          body: { account: verifiedAccount, membership: null },
+        };
+      }
+      if (request.path === '/api/v1/auth/logout' && request.method === 'POST') {
+        logoutAttempts += 1;
+        if (logoutAttempts === 1) {
+          return {
+            status: 500,
+            body: { error: { code: 'internal_error', message: 'Server unavailable' } },
+          };
+        }
+        return { status: 200, body: { status: 'logged_out' } };
+      }
+      return undefined;
+    });
+
+    renderRoute('/onboarding');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Create your BPO organization' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server unavailable');
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Create your BPO organization' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
+    expect(requests.filter((request) => request.path === '/api/v1/auth/logout')).toHaveLength(2);
+  });
+
   it('keeps the protected route and offers retry when session restoration is temporarily unavailable', async () => {
     let meCalls = 0;
     const { requests } = installFetch((request) => {

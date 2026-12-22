@@ -93,7 +93,7 @@ export const appRoutes: RouteObject[] = [
         element: <RequireAuthenticated />,
         children: [
           {
-            element: <AuthLayout />,
+            element: <AuthLayout allowSignOut />,
             children: [{ path: '/onboarding', element: <OnboardingPage /> }],
           },
           {

@@ -127,9 +127,17 @@ export function DocsPage() {
   function selectSection(sectionId: string) {
     setActiveId(sectionId);
     setNavOpen(false);
-    if (typeof articleRef.current?.scrollTo === 'function') {
-      articleRef.current.scrollTo({ top: 0 });
-    }
+    window.requestAnimationFrame(() => {
+      const article = articleRef.current;
+      if (article && typeof article.scrollIntoView === 'function') {
+        const reduceMotion =
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+        article.scrollIntoView({
+          behavior: reduceMotion ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      }
+    });
   }
 
   function clearSearch() {

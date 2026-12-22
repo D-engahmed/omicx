@@ -833,6 +833,7 @@
 
 .docs-pane {
   min-width: 0;
+  scroll-margin-top: 5.75rem;
 }
 
 .docs-mobile-bar {

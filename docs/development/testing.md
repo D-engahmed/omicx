@@ -20,14 +20,22 @@ Integration tests intentionally require `DATABASE_URL`, `MIGRATION_DATABASE_URL`
 
 `cargo audit --deny warnings` requires `cargo-audit` (locally verified with `0.23.0`; the Security workflow installs `cargo-audit --locked --version 0.23.0`).
 
-Fresh-database migration verification (run only against a disposable database created for this check, never the shared development database):
+Fresh-database migration verification (still run from `backend/`; run only against a disposable database created for this check, never the shared development database). Save and restore `MIGRATION_DATABASE_URL` so later integration tests and migration commands keep using the normal development database:
 
 ```powershell
-docker compose -f infrastructure/docker/compose.yaml exec -T postgres psql -U omicx -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE omicx_migration_verify;"
-$env:MIGRATION_DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx_migration_verify'
-cargo run -p omicx-migrate
-docker compose -f infrastructure/docker/compose.yaml exec -T postgres psql -U omicx -d omicx_migration_verify -c "SELECT version, description, success FROM _sqlx_migrations ORDER BY version;"
-docker compose -f infrastructure/docker/compose.yaml exec -T postgres psql -U omicx -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE omicx_migration_verify;"
+$previousMigrationDatabaseUrl = $env:MIGRATION_DATABASE_URL
+try {
+  docker compose -f ../infrastructure/docker/compose.yaml exec -T postgres psql -U omicx -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE omicx_migration_verify;"
+  if ($LASTEXITCODE -ne 0) { throw 'Creating disposable verification database failed.' }
+  $env:MIGRATION_DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx_migration_verify'
+  cargo run -p omicx-migrate
+  if ($LASTEXITCODE -ne 0) { throw 'Applying migrations to disposable verification database failed.' }
+  docker compose -f ../infrastructure/docker/compose.yaml exec -T postgres psql -U omicx -d omicx_migration_verify -c "SELECT version, description, success FROM _sqlx_migrations ORDER BY version;"
+  if ($LASTEXITCODE -ne 0) { throw 'Migration verification query failed.' }
+} finally {
+  docker compose -f ../infrastructure/docker/compose.yaml exec -T postgres psql -U omicx -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS omicx_migration_verify WITH (FORCE);"
+  $env:MIGRATION_DATABASE_URL = $previousMigrationDatabaseUrl
+}
 ```
 
 Migrations `1` through `8` must all report `success = true`; `create_client_business(text,text)` must be security-definer with pinned `search_path=pg_catalog, public`, `omicx_app` execute granted, and `PUBLIC` execute revoked.

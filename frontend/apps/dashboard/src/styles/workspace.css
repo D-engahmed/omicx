@@ -116,6 +116,7 @@
 }
 
 .sidebar-backdrop {
+  display: none;
   position: fixed;
   inset: 0;
   z-index: 45;
@@ -819,13 +820,21 @@
     inset-inline-start: 0;
     width: min(19rem, 86vw);
     height: 100dvh;
+    visibility: hidden;
     transform: translateX(-105%);
-    transition: transform 220ms var(--ease-out);
+    transition:
+      transform 220ms var(--ease-out),
+      visibility 220ms;
     box-shadow: 30px 0 60px -40px rgb(13 26 48 / 0.65);
   }
 
   .workspace-shell[data-nav-open="true"] .workspace-sidebar {
+    visibility: visible;
     transform: translateX(0);
+  }
+
+  .sidebar-backdrop {
+    display: block;
   }
 
   .nav-toggle {

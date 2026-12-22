@@ -193,7 +193,7 @@ gitleaks git --no-banner --redact --exit-code 1 .
 
 The repository contains one exact-fingerprint `.gitleaksignore` entry for the documented non-secret development placeholder in `.env.example`; there is no broad allowlist and scanning is not disabled. See [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md) for classification details.
 
-Test architecture, CI jobs, security workflow, and manual live integration expectations are documented in [`docs/development/testing.md`](docs/development/testing.md). GitHub branch protection is not claimed to be enabled; required manual settings, the manual Dependency Graph/Dependency Review steps when authenticated GitHub access is unavailable, the Rust static-analysis coverage note, and the advisory exception process are in [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md). No advisory exceptions are currently required.
+Test architecture, CI jobs, security workflow, and manual live integration expectations are documented in [`docs/development/testing.md`](docs/development/testing.md). Remote PR #3 CI and Security checks passed on 2026-12-22 (including `Dependency review` after enabling GitHub Dependency Graph); GitHub branch protection is not claimed to be enabled. Required manual settings, Dependency Graph/Dependency Review verification and fallback steps, the Rust static-analysis coverage note, and the advisory exception process are in [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md). No advisory exceptions are currently required.
 
 ## Repository structure
 

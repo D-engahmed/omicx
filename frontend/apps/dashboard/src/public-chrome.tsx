@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { BrandLogo, BrandSymbol } from './brand';
+import { BrandLogo } from './brand';
 import { Icon } from './icons';
+import { WaveBackdrop } from './waves';
+
+const publicLinks = [
+  { to: '/#product', label: 'Product', section: 'home' },
+  { to: '/#capabilities', label: 'Capabilities', section: 'capabilities' },
+  { to: '/#roles', label: 'Roles', section: 'roles' },
+] as const;
 
 export function PublicHeader({ current }: { current: 'home' | 'docs' }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -47,22 +54,43 @@ export function PublicHeader({ current }: { current: 'home' | 'docs' }) {
           aria-label="Primary navigation"
           data-open={menuOpen}
         >
-          <Link
-            to="/docs"
-            className="public-nav-link"
-            aria-current={current === 'docs' ? 'page' : undefined}
-            onClick={closeMenu}
-          >
-            Documentation
-          </Link>
+          <div className="public-nav-links">
+            {publicLinks.map((link) => (
+              <Link
+                key={link.to}
+                to={link.to}
+                className="public-nav-link"
+                aria-current={current === 'home' && link.section === 'home' ? 'page' : undefined}
+                onClick={closeMenu}
+              >
+                {link.label}
+              </Link>
+            ))}
+            <Link
+              to="/docs"
+              className="public-nav-link"
+              aria-current={current === 'docs' ? 'page' : undefined}
+              onClick={closeMenu}
+            >
+              Documentation
+            </Link>
+          </div>
+
           <span className="public-nav-divider" aria-hidden="true" />
-          <Link to="/login" className="public-nav-link" onClick={closeMenu}>
-            Sign in
-          </Link>
-          <Link to="/register" className="button button-primary public-nav-cta" onClick={closeMenu}>
-            Get started
-            <Icon name="arrow-right" size={16} />
-          </Link>
+
+          <div className="public-nav-actions">
+            <Link to="/login" className="public-nav-link public-nav-signin" onClick={closeMenu}>
+              Sign in
+            </Link>
+            <Link
+              to="/register"
+              className="button button-primary public-nav-cta"
+              onClick={closeMenu}
+            >
+              Get started
+              <Icon name="arrow-right" size={16} />
+            </Link>
+          </div>
         </nav>
       </div>
     </header>
@@ -72,20 +100,42 @@ export function PublicHeader({ current }: { current: 'home' | 'docs' }) {
 export function PublicFooter() {
   return (
     <footer className="public-footer">
+      <WaveBackdrop variant="dark" className="public-footer-waves" />
       <div className="public-footer-inner">
         <div className="public-footer-brand">
-          <Link to="/" className="public-footer-logo" aria-label="OMICX home">
-            <BrandSymbol decorative />
-            <span>OMICX</span>
+          <Link to="/" className="brand brand-on-dark public-footer-logo" aria-label="OMICX home">
+            <BrandLogo tone="reversed" decorative />
           </Link>
-          <p>Identity and workspace access for BPO teams.</p>
+          <p>Verified identity and structured access for BPO organizations.</p>
         </div>
+
         <nav className="public-footer-nav" aria-label="Footer navigation">
-          <Link to="/docs">Documentation</Link>
-          <Link to="/login">Sign in</Link>
-          <Link to="/register">Create an account</Link>
+          <div className="public-footer-col">
+            <span className="public-footer-heading">Platform</span>
+            <Link to="/#product">Overview</Link>
+            <Link to="/#capabilities">Capabilities</Link>
+            <Link to="/#roles">Roles and scope</Link>
+          </div>
+          <div className="public-footer-col">
+            <span className="public-footer-heading">Resources</span>
+            <Link to="/docs">Documentation</Link>
+            <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer">
+              API contract
+            </a>
+          </div>
+          <div className="public-footer-col">
+            <span className="public-footer-heading">Account</span>
+            <Link to="/login">Sign in</Link>
+            <Link to="/register">Create an account</Link>
+          </div>
         </nav>
-        <p className="public-footer-note">Organization Workspace · Current implementation</p>
+
+        <div className="public-footer-bottom">
+          <p>© 2026 OMICX. Organization workspace.</p>
+          <p className="public-footer-note">
+            Current implementation · Identity and workspace access
+          </p>
+        </div>
       </div>
     </footer>
   );

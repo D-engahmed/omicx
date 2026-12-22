@@ -1,4 +1,5 @@
 @import "./styles/tokens.css";
+@import "./styles/waves.css";
 @import "./styles/public.css";
 @import "./styles/auth.css";
 @import "./styles/workspace.css";

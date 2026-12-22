@@ -1,0 +1,113 @@
+/* Decorative animated wave backdrop.
+   Ambient brand motion for marketing/auth surfaces: long, gentle, transform-only
+   drift. The layers are wider than their container so the edges stay hidden. */
+
+.wave-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wave-backdrop-light {
+  --wave-back: #edf3ff;
+  --wave-mid: #e2ecfd;
+  --wave-front: #d4e2fa;
+  --wave-line: #9cb8ef;
+}
+
+.wave-backdrop-dark {
+  --wave-back: #18345f;
+  --wave-mid: #1e3d6f;
+  --wave-front: #244a84;
+  --wave-line: #6d92d4;
+}
+
+.wave-layer {
+  position: absolute;
+  bottom: -2%;
+  left: -18%;
+  width: 136%;
+  max-width: none;
+  height: 104%;
+  overflow: visible;
+}
+
+.wave-layer-back {
+  animation: wave-drift-right var(--duration-wave-slow) var(--ease-in-out) infinite alternate;
+}
+
+.wave-layer-mid {
+  animation: wave-drift-left var(--duration-wave-slower) var(--ease-in-out) infinite alternate;
+}
+
+.wave-layer-front {
+  animation: wave-drift-right var(--duration-wave-front) var(--ease-in-out) infinite alternate;
+  animation-delay: -8s;
+}
+
+.wave-layer-lines {
+  opacity: 0.55;
+  animation: wave-drift-line var(--duration-wave-slower) var(--ease-in-out) infinite alternate;
+  animation-delay: -12s;
+}
+
+.wave-layer-back path,
+.wave-layer-mid path,
+.wave-layer-front path {
+  fill: var(--wave-back);
+}
+
+.wave-layer-mid path {
+  fill: var(--wave-mid);
+}
+
+.wave-layer-front path {
+  fill: var(--wave-front);
+}
+
+.wave-layer-lines path {
+  fill: none;
+  stroke: var(--wave-line);
+  stroke-width: 2;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+@keyframes wave-drift-right {
+  from {
+    transform: translate3d(-2.5%, 0, 0);
+  }
+  to {
+    transform: translate3d(2.5%, 0, 0);
+  }
+}
+
+@keyframes wave-drift-left {
+  from {
+    transform: translate3d(2.2%, 0, 0);
+  }
+  to {
+    transform: translate3d(-2.2%, 0, 0);
+  }
+}
+
+@keyframes wave-drift-line {
+  from {
+    transform: translate3d(2.8%, 0, 0);
+  }
+  to {
+    transform: translate3d(-2.8%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wave-layer-back,
+  .wave-layer-mid,
+  .wave-layer-front,
+  .wave-layer-lines {
+    animation: none;
+    transform: translate3d(0, 0, 0);
+  }
+}

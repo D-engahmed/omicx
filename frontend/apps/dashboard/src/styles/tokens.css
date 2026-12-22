@@ -9,8 +9,8 @@
   color-scheme: light;
 
   /* Official OMICX brand anchors: Navy #172B4D and Blue #2457C5. */
-  --color-navy-950: #0d1a30;
-  --color-navy-900: #12233f;
+  --color-navy-950: #0a1830;
+  --color-navy-900: #0f2140;
   --color-navy-800: #172b4d;
   --color-navy-700: #213b63;
   --color-navy-600: #31517f;
@@ -18,6 +18,7 @@
   --color-blue-700: #1d47a5;
   --color-blue-600: #2457c5;
   --color-blue-500: #3b6bd6;
+  --color-blue-300: #90b0ee;
   --color-blue-200: #bdd0f5;
   --color-blue-100: #dfe8fa;
   --color-blue-50: #eff4fd;
@@ -53,9 +54,21 @@
   --radius-lg: 1rem;
   --radius-xl: 1.35rem;
   --shadow-xs: 0 1px 2px rgb(22 35 59 / 0.05);
-  --shadow-sm: 0 8px 24px -18px rgb(22 35 59 / 0.28);
-  --shadow-md: 0 22px 48px -34px rgb(22 35 59 / 0.35);
+  --shadow-sm: 0 12px 30px -22px rgb(22 35 59 / 0.3);
+  --shadow-md: 0 26px 56px -36px rgb(22 35 59 / 0.38);
+
+  /* Motion tokens: named curves and durations shared by page reveals, drawers,
+     controls, and ambient wave drift. */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-press: 120ms;
+  --duration-control: 160ms;
+  --duration-reveal: 420ms;
+  --duration-drawer: 260ms;
+  --duration-wave-slow: 32s;
+  --duration-wave-slower: 44s;
+  --duration-wave-front: 56s;
 }
 
 *,

@@ -67,14 +67,78 @@ img {
 }
 
 .widget-page {
+  position: relative;
   min-height: 100vh;
+  overflow: hidden;
   display: grid;
   place-items: center;
   padding: clamp(1rem, 4vw, 2.5rem);
-  background: #f4f7fc;
+  background: #f7faff;
+}
+
+.widget-waves {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.widget-wave {
+  position: absolute;
+  bottom: -4%;
+  left: -18%;
+  width: 136%;
+  max-width: none;
+  height: 112%;
+}
+
+.widget-wave path {
+  fill: #e4eefc;
+}
+
+.widget-wave-mid path {
+  fill: #d8e6fb;
+}
+
+.widget-wave-front path {
+  fill: #cfe0fa;
+}
+
+.widget-wave-back {
+  animation: widget-wave-right 38s cubic-bezier(0.77, 0, 0.175, 1) infinite alternate;
+}
+
+.widget-wave-mid {
+  animation: widget-wave-left 48s cubic-bezier(0.77, 0, 0.175, 1) infinite alternate;
+}
+
+.widget-wave-front {
+  animation: widget-wave-right 60s cubic-bezier(0.77, 0, 0.175, 1) infinite alternate;
+  animation-delay: -10s;
+}
+
+@keyframes widget-wave-right {
+  from {
+    transform: translate3d(-2.5%, 0, 0);
+  }
+  to {
+    transform: translate3d(2.5%, 0, 0);
+  }
+}
+
+@keyframes widget-wave-left {
+  from {
+    transform: translate3d(2.2%, 0, 0);
+  }
+  to {
+    transform: translate3d(-2.2%, 0, 0);
+  }
 }
 
 .widget-shell {
+  position: relative;
+  z-index: 1;
   width: min(100%, 440px);
   overflow: hidden;
   border: 1px solid var(--line);
@@ -291,5 +355,12 @@ img {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .widget-wave-back,
+  .widget-wave-mid,
+  .widget-wave-front {
+    animation: none;
+    transform: translate3d(0, 0, 0);
   }
 }

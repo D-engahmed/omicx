@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { DOC_SECTIONS, type DocBlock, type DocSection, filterDocSections } from '../docs-content';
 import { Icon } from '../icons';
 import { PublicFooter, PublicHeader } from '../public-chrome';
+import { WaveBackdrop } from '../waves';
 
 function renderDocBlock(block: DocBlock, index: number) {
   switch (block.type) {
@@ -152,7 +153,19 @@ export function DocsPage() {
       <PublicHeader current="docs" />
 
       <main id="docs-content" className="docs-layout">
-        <div className="docs-container">
+        <section className="docs-banner" aria-label="Documentation overview">
+          <WaveBackdrop variant="light" className="docs-banner-waves" />
+          <div className="docs-container docs-banner-inner">
+            <p className="public-eyebrow">OMICX documentation</p>
+            <p className="docs-banner-title">Workspace, access, and API guides</p>
+            <p className="docs-banner-copy">
+              Everything implemented in the OMICX organization workspace — from verified accounts to
+              Client Businesses, Teams, roles, Invitations, and Supervisor assignments.
+            </p>
+          </div>
+        </section>
+
+        <div className="docs-container docs-body">
           <div className="docs-mobile-bar">
             <button
               className="button button-secondary docs-mobile-toggle"

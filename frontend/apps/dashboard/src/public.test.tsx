@@ -21,7 +21,7 @@ describe('Public landing page', () => {
     expect(
       await screen.findByRole('heading', {
         level: 1,
-        name: 'Clear access and structure for your BPO.',
+        name: 'Build. Manage. Grow. with OMICX',
       }),
     ).toBeInTheDocument();
 
@@ -43,9 +43,10 @@ describe('Public landing page', () => {
       expect(link).toHaveAttribute('href', '/docs');
     }
 
-    expect(document.querySelector('main h1')).toHaveTextContent(
-      'Clear access and structure for your BPO.',
-    );
+    expect(document.querySelector('main h1')).toHaveTextContent('Build. Manage. Grow. with OMICX');
+    const heroWaves = document.querySelector('.landing-hero .wave-backdrop');
+    expect(heroWaves).toHaveAttribute('aria-hidden', 'true');
+    expect(heroWaves?.querySelectorAll('.wave-layer').length).toBe(4);
     expect(screen.getByText(/not implemented/)).toBeInTheDocument();
     expect(screen.queryByText(/\b\d{1,3}%\b/)).not.toBeInTheDocument();
   });

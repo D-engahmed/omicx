@@ -14,6 +14,7 @@ import { useAuth } from './auth';
 import { AuthCard, Brand, LoadingScreen, Notice } from './components';
 import { Icon, type IconName } from './icons';
 import { describeError } from './validation';
+import { WaveBackdrop } from './waves';
 
 const assurances = [
   'Verified accounts with email confirmation',
@@ -127,6 +128,7 @@ export function AuthLayout({ allowSignOut = false }: { allowSignOut?: boolean } 
   return (
     <div className="auth-shell">
       <aside className="auth-aside" aria-label="About OMICX">
+        <WaveBackdrop variant="dark" className="auth-aside-waves" />
         <div className="auth-aside-inner">
           <Link to="/" className="brand brand-on-dark auth-brand-link" aria-label="OMICX home">
             <Brand tone="reversed" decorative />
@@ -134,7 +136,9 @@ export function AuthLayout({ allowSignOut = false }: { allowSignOut?: boolean } 
 
           <div className="auth-aside-copy">
             <p className="auth-aside-kicker">Identity &amp; workspace access</p>
-            <p className="auth-aside-title">A secure front door to your BPO workspace.</p>
+            <p className="auth-aside-title">
+              A secure front door to your <span>BPO workspace.</span>
+            </p>
             <p className="auth-aside-text">
               Confirm who you are, protect every session, and start with a workspace your team can
               trust.
@@ -159,6 +163,7 @@ export function AuthLayout({ allowSignOut = false }: { allowSignOut?: boolean } 
       </aside>
 
       <div className="auth-panel">
+        <WaveBackdrop variant="light" className="auth-panel-waves" />
         <div className="auth-panel-top">
           <Link to="/" className="brand auth-mobile-brand" aria-label="OMICX home">
             <Brand decorative />
@@ -305,6 +310,7 @@ export function WorkspaceLayout() {
       </a>
 
       <aside id="workspace-sidebar" className="workspace-sidebar" aria-label="Workspace sidebar">
+        <WaveBackdrop variant="dark" className="sidebar-waves" />
         <div className="sidebar-head">
           <Link
             className="brand brand-on-dark sidebar-brand"

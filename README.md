@@ -1,30 +1,47 @@
 # OMICX
 
-OMICX is a multi-tenant customer support and business messaging platform. This repository contains the Step 01 foundation plus the Step 02 identity and organization milestone: a runnable Rust/Axum API, a Rust Worker, an explicit migration binary, a React/TypeScript staff dashboard, the bilingual Website Chat widget shell, local PostgreSQL/Redis/Mailpit infrastructure, automated tests, and CI.
+OMICX is a multi-tenant customer support and business messaging platform. This repository contains the Step 01 foundation plus the Step 02 identity/security remediation and Step 03 Organization Workspace and Access Management milestone: a runnable Rust/Axum API, a Rust Worker, an explicit migration binary, a React/TypeScript staff dashboard, the bilingual Website Chat widget shell, local PostgreSQL/Redis/Mailpit infrastructure, automated tests, and CI.
 
-Product requirements and architecture decisions live in [`docs/PRD.md`](docs/PRD.md), [`docs/GLOSSARY.md`](docs/GLOSSARY.md), and the canonical decision log in [`docs/adr/`](docs/adr/README.md). Step 02 implementation details are in [`docs/architecture/step-02-identity-and-organization.md`](docs/architecture/step-02-identity-and-organization.md).
+Product requirements and architecture decisions live in [`docs/PRD.md`](docs/PRD.md), [`docs/GLOSSARY.md`](docs/GLOSSARY.md), and the canonical decision log in [`docs/adr/`](docs/adr/README.md). Implementation and audit evidence live in:
 
-## Step 02 scope
+- [`docs/architecture/step-02-identity-and-organization.md`](docs/architecture/step-02-identity-and-organization.md)
+- [`docs/architecture/step-02-security-remediation.md`](docs/architecture/step-02-security-remediation.md)
+- [`docs/architecture/step-03-workspace-and-access.md`](docs/architecture/step-03-workspace-and-access.md)
+- [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md)
 
-Implemented:
+The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this repository does not invent validation results or claim Step 03 completes the V1 freeze gate.
+
+## Implemented scope
+
+### Step 02 identity and security remediation
 
 - Public email + password registration with mandatory email verification.
 - Argon2id password hashing, password policy enforcement, and timing-resistant unknown-account login.
-- Opaque, server-managed sessions with hashed tokens, idle and absolute expiry, independent revocation, and suspension-triggered revocation.
+- Opaque, server-managed sessions with hashed tokens, fixed `__Host-omicx_session` cookie attributes, idle and absolute expiry, independent revocation, and suspension-triggered revocation.
 - Password recovery with 30-minute single-use hashed tokens and session revocation after reset.
-- Atomic creation of a BPO Organization and its initial `owner` / `active` Membership.
-- A real English-only dashboard flow for registration, verification, login, recovery, reset, onboarding, dashboard shell, and sign-out.
-- Redis-backed, fail-closed rate limiting for all sensitive authentication and recovery endpoints.
-- A provider-neutral email abstraction with SMTP delivery and local Mailpit capture.
-- PostgreSQL RLS, a least-privilege runtime role, security-definer functions, and narrow tenant context.
-- Generated OpenAPI contract and TypeScript API client types.
+- Split credential login lookup from non-credential account lookup; the runtime role has narrow grants, RLS, pinned `search_path` security-definer functions, and no direct credential/token hash reads.
+- Durable encrypted transactional email outbox (`aes-gcm = "=0.10.3"`, AES-256-GCM with unique nonces and authenticated metadata) integrated with `omicx-worker`: atomic claim/lease, bounded retries, abandoned-job recovery, terminal failures, expiry/cleanup, restart idempotency, and safe metrics. API requests never call SMTP synchronously.
+- Append-only `audit_events` history with mutation/truncate triggers, no runtime DML, server-derived actor/Organization, and allowlisted safe metadata for all security-relevant auth/workspace events.
+- Redis-backed fail-closed rate limiting for authentication/recovery and public invitation preview/accept endpoints, strict Origin validation for unsafe `/api/v1/` requests, non-credentialed CORS, restrictive `Referrer-Policy`, and browser URL token cleanup without reload.
+- Dashboard session state distinguishes loading/anonymous/authenticated/unavailable; only HTTP `401` means unauthenticated, while temporary failures preserve context and offer retry.
 
-Not implemented in Step 02:
+### Step 03 Organization Workspace and Access Management
 
-- Invitations, member administration, role changes, suspension/removal screens, email changes, SSO, MFA, or passkeys.
-- Client Businesses, Teams, Channel Connections, Customers, Visitors, Conversations, messaging, WhatsApp, notifications, billing, retention jobs, or other later-domain features.
-- Fake endpoints, sample business data, or empty future-domain modules.
-- Production application Dockerfiles or production deployment packaging.
+- Atomic creation of a BPO Organization and its initial `owner` / `active` Organization Membership.
+- Client Businesses: exactly one Organization, composite constraints, IANA timezone defaulting to `Africa/Cairo`, active/archived lifecycle field, create/list/read/update.
+- Teams: exactly one Client Business and Organization with composite foreign keys preventing cross-Organization links; create/list/read/update. Archival/restore transitions are deferred.
+- Organization Memberships: roles `owner`, `administrator`, `supervisor`, `support_agent`; states `active`, `suspended`, `removed`; multiple Owners allowed; Owner promote/demote with database-enforced last-active-Owner invariant; Administrator cannot modify Owners/Administrators; removal is terminal; suspension/removal reconciles dependent scopes with audit history.
+- Team Memberships: same-Organization composite FKs, active Membership required, Support Agents may join multiple Teams, Owner/Administrator membership optional, Supervisors cannot join Teams, historical attribution retained on deactivate/remove.
+- Supervisor-to-Client-Business assignments: separate table, same-Organization, active Supervisor Membership required, multiple Client Businesses allowed, assigned-business read scope; no Team Membership or customer-facing reply permission.
+- Organization Invitations: 7-day expiry, single-use 256-bit opaque token stored only as SHA-256 hash, role-specific relational scope storage, Owner/Administrator restrictions (Owner cannot directly invite Owner; Administrator limited to Supervisor/Support Agent invitations), resend token rotation, revocation, encrypted outbox delivery, atomic existing-account/new-account acceptance, occupying-Membership conflict handling, and immutable scope at runtime.
+- Real English-only dashboard workspace UI for Overview, Client Businesses, Teams and Team Memberships, Members/roles/states, Invitations, Supervisor assignments, and `/accept-invitation`, with server-derived permissions, conflict/expiry explanations, loading/empty/error states, accessibility, and duplicate-submit prevention.
+- Generated OpenAPI contract and TypeScript API client types, contract tests, and CI drift checks.
+
+### Out of scope / deferred
+
+- Deferred from Step 03: Client Business/Team archive and restore transitions and archive-dependent constraints, multi-Organization occupying Memberships or Organization switching, email changes, account deletion/export, SSO/MFA/passkeys, and bulk/custom-duration invitations.
+- Out of scope and intentionally absent: WhatsApp/Meta Cloud API/webhooks, Channel Connections, Website Chat business integration, Customers, Visitors, Conversations, Messages, inbox, outbound dispatch, delivery status, attachments, routing queues, round-robin, AI/chatbots/n8n/Paymob/billing, cloud deployment/PaaS packaging, platform-admin features, and tenant impersonation. No fake endpoints, sample business data, or empty future-domain modules exist.
+- Production application Dockerfiles/deployment packaging are not part of this milestone.
 
 ## Pinned technology versions
 
@@ -38,6 +55,7 @@ Not implemented in Step 02:
 | Redis Rust crate | `1.8.5` |
 | utoipa | `6.0.0` |
 | Argon2 password hashing | `argon2 0.5.3` |
+| Outbox payload encryption | `aes-gcm 0.10.3` |
 | SMTP email | `lettre 0.11.26` |
 | PostgreSQL image | `postgres:17.12-alpine` |
 | PostgreSQL image digest | `sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325` |
@@ -59,7 +77,7 @@ Not implemented in Step 02:
 | Biome | `2.6.11` |
 | OpenAPI client generator | `swagger-typescript-api` `13.15.0` |
 
-Exact Rust dependency versions are pinned in [`backend/Cargo.toml`](backend/Cargo.toml) and resolved in `backend/Cargo.lock`. Frontend dependency versions are pinned in the workspace manifests and resolved in `frontend/pnpm-lock.yaml`. Docker images are pinned to exact patch versions and immutable digests in [`infrastructure/docker/compose.yaml`](infrastructure/docker/compose.yaml).
+Exact Rust dependency versions are pinned in [`backend/Cargo.toml`](backend/Cargo.toml) and resolved in [`backend/Cargo.lock`](backend/Cargo.lock). Frontend dependency versions are pinned in the workspace manifests and resolved in [`frontend/pnpm-lock.yaml`](frontend/pnpm-lock.yaml). Docker images are pinned to exact patch versions and immutable digests in [`infrastructure/docker/compose.yaml`](infrastructure/docker/compose.yaml). `js-yaml` is overridden to `4.3.2` as a development-only generator toolchain security patch (`pnpm audit` is clean).
 
 The project type-checks with TypeScript `7.1.2`. TypeScript 7 removed the legacy JavaScript compiler API that older OpenAPI generators rely on, so API types are generated with `swagger-typescript-api` (which bundles its own generator toolchain) from the committed OpenAPI contract.
 
@@ -77,7 +95,7 @@ The project type-checks with TypeScript `7.1.2`. TypeScript 7 removed the legacy
 | Dashboard preview | `https://127.0.0.1:4173` |
 | Widget preview | `http://127.0.0.1:4174` |
 
-The original proposed Redis port `56379` falls inside the Windows TCP exclusion range `56292-56391` on the development host. The approved fallback is `127.0.0.1:55433`, which is verified free and outside excluded ranges. The existing unrelated containers on `5432` and `6379` are not used, stopped, modified, or removed.
+The original proposed Redis port `56379` falls inside the Windows TCP exclusion range `56292-56391` on the development host. The approved fallback is `127.0.0.1:55433`, which is verified free and outside excluded ranges. Existing unrelated containers on `5432` and `6379` are not used, stopped, modified, or removed.
 
 ## Quick start
 
@@ -97,7 +115,7 @@ Set-Location backend
 cargo run -p omicx-migrate
 cargo run -p omicx-api
 
-# Terminal 2, from repository root: run the Worker
+# Terminal 2, from repository root: run the Worker (required for email outbox delivery)
 Set-Location backend
 cargo run -p omicx-worker
 
@@ -109,7 +127,7 @@ pnpm dev:dashboard
 pnpm dev:widget
 ```
 
-Open `https://127.0.0.1:5173` for the dashboard (accept the self-signed development certificate), `http://127.0.0.1:5174` for the widget, and `http://127.0.0.1:8025` for Mailpit. The `.env.example` runtime URL uses `omicx_app`; migrations use `MIGRATION_DATABASE_URL` for the schema-owning role. Never run the API or Worker as the migration role.
+Open `https://127.0.0.1:5173` for the dashboard (accept the self-signed development certificate), `http://127.0.0.1:5174` for the widget, and `http://127.0.0.1:8025` for Mailpit. Verification, reset, and invitation emails are encrypted in the transactional outbox by the API and delivered by the Worker to Mailpit; if the Worker is not running, no email is delivered. The `.env.example` runtime URL uses `omicx_app`; migrations use `MIGRATION_DATABASE_URL` for the schema-owning role. Never run the API or Worker as the migration role.
 
 Smoke checks:
 
@@ -118,20 +136,23 @@ Invoke-RestMethod http://127.0.0.1:8080/health/live
 Invoke-RestMethod http://127.0.0.1:8080/health/ready
 ```
 
-Detailed setup, environment variables, ports, role provisioning, migration flow, the identity walkthrough, and Windows notes: [`docs/development/local-development.md`](docs/development/local-development.md).
+Detailed setup, environment variables, encrypted outbox key/rotation handling, ports, role provisioning, migration flow, and the identity/workspace walkthrough: [`docs/development/local-development.md`](docs/development/local-development.md).
 
 ## Verification
 
-Backend (PostgreSQL and Redis must be running; values below match `.env.example`):
+Backend (PostgreSQL, Redis, and local SMTP values must be available; values below match `.env.example`):
 
 ```powershell
 cd backend
 $env:DATABASE_URL = 'postgres://omicx_app:omicx_app_dev_password@127.0.0.1:55432/omicx'
 $env:MIGRATION_DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx'
 $env:REDIS_URL = 'redis://127.0.0.1:55433/0'
+$env:APP_PUBLIC_URL = 'https://127.0.0.1:5173'
+$env:EMAIL_SMTP_URL = 'smtp://127.0.0.1:1025'
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo audit --deny warnings
 ```
 
 Frontend:
@@ -144,6 +165,8 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm audit --prod --audit-level high
+pnpm audit --audit-level high
 ```
 
 Infrastructure:
@@ -153,26 +176,27 @@ docker compose -f infrastructure/docker/compose.yaml config --quiet
 docker compose -f infrastructure/docker/compose.yaml ps
 ```
 
-Test architecture, CI jobs, and manual verification expectations are documented in [`docs/development/testing.md`](docs/development/testing.md).
+Test architecture, CI jobs, security workflow, and manual live integration expectations are documented in [`docs/development/testing.md`](docs/development/testing.md). GitHub branch protection is not claimed to be enabled; required manual settings and the advisory exception process are in [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md). No advisory exceptions are currently required.
 
 ## Repository structure
 
 ```text
 .
 ├── .env.example
-├── .github/workflows/ci.yml
+├── .github/workflows/{ci.yml,security.yml}
 ├── backend/
 │   ├── Cargo.toml / Cargo.lock
 │   ├── rust-toolchain.toml
-│   ├── migrations/{0001_foundation.sql,0002_identity_organizations.sql}
+│   ├── migrations/{0001_foundation.sql,0002_identity_organizations.sql,0003_step02_security_remediation.sql,0004_step03_workspace_access.sql,0005_step03_hardening.sql,0006_step03_invitation_expiry.sql,0007_step02_outbox_claim_qualify.sql}
 │   ├── crates/omicx-runtime/
 │   └── apps/{api,migrate,worker}/
 ├── contracts/openapi/openapi.json
 ├── docs/
 │   ├── PRD.md and GLOSSARY.md
 │   ├── adr/ (canonical decision log, ADR-0001 through ADR-0013)
-│   ├── architecture/{step-01-foundation.md,step-02-identity-and-organization.md}
-│   └── development/{local-development.md,testing.md}
+│   ├── architecture/{step-01-foundation.md,step-02-identity-and-organization.md,step-02-security-remediation.md,step-03-workspace-and-access.md}
+│   ├── development/{local-development.md,testing.md}
+│   └── security/repository-hardening.md
 ├── frontend/
 │   ├── package.json / pnpm-lock.yaml / pnpm-workspace.yaml
 │   ├── apps/{dashboard,widget}/
@@ -185,11 +209,14 @@ Test architecture, CI jobs, and manual verification expectations are documented 
 ## Foundation guarantees
 
 - **PostgreSQL is mandatory** for API and Worker readiness. `/health/ready` returns HTTP `503` when PostgreSQL is unreachable, while still reporting Redis state.
-- **Redis is not authoritative, but sensitive actions fail closed.** `/health/ready` reports `cache: "ok"` or `cache: "degraded"` and remains HTTP `200` when PostgreSQL is healthy. Registration, login, verification, resend, recovery, and reset return a safe `503` while Redis is unavailable rather than bypassing rate limits.
-- **Migrations are explicit.** Only `omicx-migrate` (and migration tests) call SQLx migrations. API and Worker never auto-migrate. Runtime traffic uses `omicx_app`, not the schema-owning migration role.
-- **Identity is server-authoritative.** Session and recovery tokens are opaque, stored only as SHA-256 hashes, and validated in PostgreSQL. Session cookies are `__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, and have no `Domain`. Browser-supplied owner, role, Membership, or Organization identifiers are never trusted for bootstrap authorization.
-- **Tenant isolation is enforced in depth.** RLS is enabled on identity/organization tables, tenant context is transaction-local, and the runtime role has column-limited grants with no direct writes to Organizations or Memberships.
-- **Email configuration fails safely.** Development uses Mailpit. Production requires explicit SMTP sender configuration and TLS (`smtps://` or `smtp://` with `tls=required`) and fails startup when configuration is missing or insecure.
-- **Logs avoid secrets.** Database/Redis/SMTP URLs are redacted in debug output and never logged. Request logs include method, path only (no query string), status, latency, request ID, and correlation ID. Headers, bodies, passwords, and tokens are not logged.
+- **Redis is not authoritative, but sensitive actions fail closed.** `/health/ready` reports `cache: "ok"` or `cache: "degraded"` and remains HTTP `200` when PostgreSQL is healthy. Registration, login, verification, resend, recovery, reset, invitation preview, and invitation acceptance return a safe `503` while Redis is unavailable rather than bypassing rate limits.
+- **Migrations are explicit and forward-only.** Only `omicx-migrate` (and migration tests) call SQLx migrations. API and Worker never auto-migrate. Historical migrations are not edited; runtime traffic uses `omicx_app`, not the schema-owning migration role.
+- **Email delivery is transactional and encrypted.** Verification, reset, and invitation intents and their encrypted outbox rows commit with the database mutation; the Worker owns claim/lease/retry/expiry/cleanup. Outbox rows never store raw tokens in plaintext (only authenticated ciphertext); production requires explicit `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID` and 32-byte base64 `EMAIL_PAYLOAD_ENCRYPTION_KEY`.
+- **Identity and access are server-authoritative.** Session and recovery/invitation tokens are opaque, stored only as SHA-256 hashes, and validated in PostgreSQL. Session cookies are `__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, and have no `Domain`. Browser-supplied owner, role, Membership, permission, or Organization identifiers are never trusted for authorization. The dashboard derives navigation from server-returned permissions; the API and RLS enforce access.
+- **Tenant isolation is enforced in depth.** RLS is enabled on identity/organization/workspace tables, tenant context is transaction-local, composite foreign keys prevent cross-Organization links, and runtime has narrow grants with no direct workspace/audit writes. Every security-definer function is audited for pinned `search_path`, revoked `PUBLIC`, and least privilege.
+- **Audit history is append-only.** `audit_events` rejects update/delete/truncate and has no direct runtime DML; security and workspace mutations record transactional audit rows with allowlisted metadata and no tokens, credentials, hashes, bodies, or email content.
+- **Email configuration fails safely.** Development uses Mailpit with a documented development-only payload key default. Production requires explicit SMTP sender configuration and TLS (`smtps://` or `smtp://` with `tls=required`) plus explicit outbox key ID and key; startup fails when required configuration is missing or insecure.
+- **Browser token handling is hygienic.** Verification, reset, and invitation pages remove URL tokens with router replacement (preserving the route, without reload), handle missing/invalid/expired states, prevent StrictMode duplicate consumption, and document/send restrictive `Referrer-Policy: no-referrer`.
+- **Logs avoid secrets.** Database/Redis/SMTP URLs and outbox keys are redacted in debug output and never logged. Request logs include method, path only (no query string), status, latency, request ID, and correlation ID. Headers, bodies, passwords, tokens, decrypted outbox payloads, and invitation/reset token values are not logged.
 - **Safe API errors.** Unknown routes and methods return consistent JSON errors; handler panics are caught and returned as a generic `500` JSON response; timeout responses use JSON.
 - **Loopback-only local services.** Compose publishes PostgreSQL, Redis, and Mailpit only on `127.0.0.1`; PostgreSQL and Redis use named volumes.

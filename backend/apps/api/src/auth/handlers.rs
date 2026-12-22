@@ -21,7 +21,7 @@ fn auth_service(state: &AppState) -> AuthService {
         state.database.clone(),
         state.cache.clone(),
         state.password_service.clone(),
-        state.email_sender.clone(),
+        state.outbox_cipher.clone(),
         state.security.clone(),
     )
 }

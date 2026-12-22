@@ -1,4 +1,4 @@
-import { API_ROUTES } from '@omicx/api-client';
+import { API_ROUTES, Permission } from '@omicx/api-client';
 import { FOUNDATION_STAGE, PRODUCT_NAME } from '@omicx/shared';
 import { useState } from 'react';
 import {
@@ -10,7 +10,7 @@ import {
   useRouteError,
 } from 'react-router';
 import { useAuth } from './auth';
-import { AuthCard, Brand, LoadingScreen } from './components';
+import { AuthCard, Brand, LoadingScreen, Notice } from './components';
 import { describeError } from './validation';
 
 const assurances = [
@@ -77,11 +77,55 @@ export function AuthLayout() {
   );
 }
 
+export function SessionRecovery() {
+  const { state, refresh } = useAuth();
+  const [retrying, setRetrying] = useState(false);
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await refresh();
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  return (
+    <AuthCard
+      eyebrow="Session check"
+      title="We could not verify your session"
+      description="Your session was not signed out. The server is temporarily unavailable, so we kept you on this page instead of sending you to sign in."
+    >
+      <Notice tone="warning">
+        {state.sessionError ?? 'Session restoration is temporarily unavailable. Try again shortly.'}
+      </Notice>
+      <button
+        className="button button-primary"
+        type="button"
+        onClick={() => void retry()}
+        disabled={retrying}
+      >
+        {retrying ? 'Retrying…' : 'Retry session check'}
+      </button>
+    </AuthCard>
+  );
+}
+
 export function RequireAuthenticated() {
   const { state } = useAuth();
 
   if (state.status === 'loading') {
     return <BootScreen message="Restoring your session…" />;
+  }
+  if (state.status === 'unavailable') {
+    return (
+      <div className="boot-screen">
+        <div className="brand boot-brand">
+          <Brand />
+        </div>
+        <SessionRecovery />
+      </div>
+    );
   }
   if (state.status === 'anonymous') {
     return <Navigate to="/login" replace />;
@@ -95,6 +139,7 @@ export function WorkspaceLayout() {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const account = state.status === 'authenticated' ? state.account : null;
+  const permissions = state.permissions;
   const initial = account?.email.trim().slice(0, 1).toUpperCase() || 'O';
 
   async function handleSignOut() {
@@ -116,6 +161,24 @@ export function WorkspaceLayout() {
         <Link className="brand" to="/" aria-label={`${PRODUCT_NAME} dashboard home`}>
           <Brand />
         </Link>
+        <nav className="workspace-nav" aria-label="Workspace navigation">
+          <Link to="/dashboard">Overview</Link>
+          {permissions.includes(Permission.ViewClientBusinesses) ? (
+            <Link to="/workspace/client-businesses">Client Businesses</Link>
+          ) : null}
+          {permissions.includes(Permission.ViewTeams) ? (
+            <Link to="/workspace/teams">Teams</Link>
+          ) : null}
+          {permissions.includes(Permission.ViewMemberships) ? (
+            <Link to="/workspace/members">Members</Link>
+          ) : null}
+          {permissions.includes(Permission.ViewInvitations) ? (
+            <Link to="/workspace/invitations">Invitations</Link>
+          ) : null}
+          {permissions.includes(Permission.ViewWorkspace) ? (
+            <Link to="/workspace/supervisors">Supervisors</Link>
+          ) : null}
+        </nav>
         <div className="topbar-actions">
           <span className="stage-badge">{FOUNDATION_STAGE}</span>
           {account !== null ? (

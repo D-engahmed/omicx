@@ -19,6 +19,20 @@ pub struct AccountLookup {
     pub membership_state: Option<String>,
 }
 
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct NonCredentialAccountLookup {
+    pub user_account_id: Uuid,
+    pub email: String,
+    pub email_verified: bool,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct EmailLookup {
+    pub user_account_id: Uuid,
+    pub email: String,
+    pub email_verified: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct AccountProfile {
     pub id: Uuid,
@@ -47,13 +61,31 @@ pub async fn begin_user_transaction(
     Ok(transaction)
 }
 
+/// Non-credential lookup used by verification resend and password recovery.
+/// Its SQL function never reads `password_hash`.
 pub async fn find_account_by_email(
+    pool: &PgPool,
+    normalized_email: &str,
+) -> Result<Option<NonCredentialAccountLookup>, sqlx::Error> {
+    sqlx::query_as::<_, NonCredentialAccountLookup>(
+        "SELECT user_account_id, email, (email_verified_at IS NOT NULL) AS email_verified
+         FROM auth_find_account_by_email($1)",
+    )
+    .bind(normalized_email)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Login-only credential lookup. The returned hash must never be copied into a
+/// response, log, audit event, or outbox payload.
+pub async fn find_login_account_by_email(
     pool: &PgPool,
     normalized_email: &str,
 ) -> Result<Option<AccountLookup>, sqlx::Error> {
     sqlx::query_as::<_, AccountLookup>(
-        "SELECT user_account_id, email, password_hash, (email_verified_at IS NOT NULL) AS email_verified, membership_state
-         FROM auth_find_account_by_email($1)",
+        "SELECT user_account_id, email, password_hash,
+                (email_verified_at IS NOT NULL) AS email_verified, membership_state
+         FROM auth_find_login_account_by_email($1)",
     )
     .bind(normalized_email)
     .fetch_optional(pool)

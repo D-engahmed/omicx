@@ -1,6 +1,6 @@
 # Local Development Guide
 
-This guide covers running the Step 02 identity and organization milestone on a workstation. It assumes Windows PowerShell for examples, but the Rust, pnpm, Docker Compose, and HTTP commands are cross-platform.
+This guide covers running the Step 02 security remediation and Step 03 Organization Workspace and Access Management milestone on a workstation. It assumes Windows PowerShell for examples, but the Rust, pnpm, Docker Compose, and HTTP commands are cross-platform.
 
 ## Prerequisites
 
@@ -15,11 +15,11 @@ This guide covers running the Step 02 identity and organization milestone on a w
 | --- | --- | --- |
 | PostgreSQL `17.12` | `127.0.0.1:55432` | Maps to container port `5432`. Named volume `omicx_postgres_data`. |
 | Redis OSS `8.2.13` | `127.0.0.1:55433` | Maps to container port `6379`. Named volume `omicx_redis_data`. |
-| Mailpit SMTP | `127.0.0.1:1025` | Development email catcher used by the API. |
-| Mailpit web UI | `http://127.0.0.1:8025` | Inspect verification and password-reset messages. |
+| Mailpit SMTP | `127.0.0.1:1025` | Development email catcher used by `omicx-worker`. |
+| Mailpit web UI | `http://127.0.0.1:8025` | Inspect verification, password-reset, and invitation messages. |
 | API | `127.0.0.1:8080` | Development default `API_BIND_ADDR`. |
 | Dashboard dev server | `https://127.0.0.1:5173` | Vite HTTPS; `/health` and `/api` proxy to `127.0.0.1:8080`. |
-| Widget dev server | `http://127.0.0.1:5174` | Vite; no API calls in this milestone. |
+| Widget dev server | `http://127.0.0.1:5174` | Vite; unchanged bilingual widget shell. |
 | Dashboard preview | `https://127.0.0.1:4173` | Static build preview only; it has no API proxy. |
 | Widget preview | `http://127.0.0.1:4174` | Built output preview. |
 
@@ -43,7 +43,7 @@ Copy the example file once:
 Copy-Item .env.example .env
 ```
 
-`.env` is gitignored. `.env.example` contains development-only placeholder credentials; never reuse them in production. `dotenvy::dotenv()` looks for `.env` in the current directory and parent directories, so running the backend commands from `backend/` finds the repository-root `.env`. Process environment variables already set in the shell are not overwritten by `dotenvy::dotenv()`.
+`.env` is gitignored. `.env.example` contains development-only placeholders; never reuse them in production. `dotenvy::dotenv()` looks for `.env` in the current directory and parent directories, so running backend commands from `backend/` finds the repository-root `.env`. Process environment variables already set in the shell are not overwritten by `dotenvy::dotenv()`.
 
 | Variable | Required | Development default | Notes |
 | --- | --- | --- | --- |
@@ -53,21 +53,35 @@ Copy-Item .env.example .env
 | `API_BIND_ADDR` | Production only | `127.0.0.1:8080` | API only. Required explicitly when `APP_ENV=production`. |
 | `REQUEST_TIMEOUT_SECONDS` | No | `30` | Positive integer; API request timeout; timeout response is JSON `408`. |
 | `CORS_ALLOWED_ORIGINS` | Production only | `https://localhost:5173,https://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174` | Comma-separated exact `http://` or `https://` origins. Required explicitly in production. Wildcards, credentials, paths, queries, and fragments are rejected. CORS credentials are disabled. |
-| `APP_PUBLIC_URL` | Production only | `https://localhost:5173` in the typed config; `.env.example` uses `https://127.0.0.1:5173` | Dashboard origin used for verification and reset links and added to the trusted-origin set. Production requires `https://`. |
+| `APP_PUBLIC_URL` | Production only | `https://localhost:5173` in typed config; `.env.example` uses `https://127.0.0.1:5173` | Dashboard origin used for verification/reset/invitation links and added to the trusted-origin set. Production requires `https://`. |
 | `SESSION_IDLE_TIMEOUT_SECONDS` | Production only | `1800` | Positive integer. Production requires an explicit value. Must be less than the absolute timeout. |
 | `SESSION_ABSOLUTE_TIMEOUT_SECONDS` | Production only | `43200` | Positive integer. Production requires an explicit value. Must be greater than the idle timeout. |
-| `SHUTDOWN_GRACE_SECONDS` | No | `10` | Positive integer; API server listener/request grace and PostgreSQL pool close bound for API and Worker. |
+| `SHUTDOWN_GRACE_SECONDS` | No | `10` | Positive integer; API server listener/request grace and PostgreSQL pool/task close bound for API and Worker. |
 | `DATABASE_URL` | Yes | `postgres://omicx_app:omicx_app_dev_password@127.0.0.1:55432/omicx` | Runtime PostgreSQL role. `omicx_app` is `NOBYPASSRLS` with narrow grants. Do not use the migration role for API/Worker request handling. |
 | `MIGRATION_DATABASE_URL` | Migration/tests | `postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx` | Migration/admin role used by `omicx-migrate` and integration-test setup. If omitted, the migration binary and tests fall back to `DATABASE_URL` for compatibility, but that fallback only works when the runtime URL is migration-capable. |
 | `DATABASE_MAX_CONNECTIONS` | No | `10` | Positive integer; SQLx pool maximum connections. |
 | `DATABASE_CONNECT_TIMEOUT_SECONDS` | No | `5` | Positive integer; SQLx pool acquire/connect timeout. |
-| `REDIS_URL` | Yes (configuration) | `redis://127.0.0.1:55433/0` | `redis://` or `rediss://` URL with host. Runtime Redis outage is reported as `degraded`, but sensitive authentication and recovery requests fail closed with `503`. |
+| `REDIS_URL` | Yes (configuration) | `redis://127.0.0.1:55433/0` | `redis://` or `rediss://` URL with host. Runtime Redis outage is reported as `degraded`, but sensitive authentication, recovery, invitation preview, and invitation acceptance requests fail closed with `503`. |
 | `REDIS_CONNECT_TIMEOUT_SECONDS` | No | `2` | Positive integer; bound for cache connection and health operations. |
-| `EMAIL_SMTP_URL` | Production only | `smtp://127.0.0.1:1025` | SMTP sender URL. Production requires `smtps://` or `smtp://` with `tls=required`. |
+| `EMAIL_SMTP_URL` | Production only | `smtp://127.0.0.1:1025` | SMTP sender URL used by the Worker. Production requires `smtps://` or `smtp://` with `tls=required`. |
 | `EMAIL_FROM` | Production only | `OMICX <no-reply@omicx.local>` | Sender identity containing an email address. |
-| `EMAIL_SMTP_TIMEOUT_SECONDS` | No | `10` | Positive integer; bound for SMTP delivery. |
+| `EMAIL_SMTP_TIMEOUT_SECONDS` | No | `10` | Positive integer; bound for SMTP delivery in the Worker. |
+| `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID` | Production only (API + Worker) | `dev-key-v1` | Explicit key ID/version (1-64 ASCII letters, digits, `.`, `_`, `-`). Production fails startup if missing. Stored with each outbox row and bound into AEAD AAD. |
+| `EMAIL_PAYLOAD_ENCRYPTION_KEY` | Production only (API + Worker) | base64 for ASCII `0123456789abcdef0123456789abcdef` (development-only) | Base64 encoding of exactly 32 bytes. Production fails startup if missing, invalid, or not 32 bytes. Never log or reuse the development value in production. |
+| `OUTBOX_POLL_INTERVAL_MS` | No (Worker) | `1000` | Positive integer >= 100; Worker polling cadence. |
+| `OUTBOX_LEASE_SECONDS` | No (Worker) | `60` | Positive integer >= 5; atomic lease duration for claimed rows. |
+| `OUTBOX_BATCH_SIZE` | No (Worker) | `10` | Positive integer >= 1; claimed batch size (bounded in SQL). |
+| `OUTBOX_RETENTION_DAYS` | No (Worker) | `7` | Positive integer >= 1; retention window for delivered/terminal/expired outbox rows before deletion. |
 
-Configuration errors name the offending variable (for example `missing required environment variable: DATABASE_URL`) and never echo secret values. `Debug` output for database, cache, and SMTP configuration redacts URLs as `<redacted>`. Production startup fails rather than silently using development email or insecure SMTP settings.
+Configuration errors name the offending variable (for example `missing required environment variable: DATABASE_URL`) and never echo secret values. `Debug` output for database, cache, SMTP, and outbox payload key configuration redacts key material/URLs. Unknown keys in API request payloads are rejected, not silently ignored. Production startup fails rather than silently using development email, insecure SMTP, or a missing outbox key.
+
+### Outbox key rotation, recovery, and retention
+
+- **Encryption format**: outbox payloads are JSON (`recipient`, raw opaque token, optional Organization name) encrypted with AES-256-GCM using a random 96-bit nonce per row. AAD is `omicx-email-outbox-v1|{key_id}|{kind}|{context_id}`. Ciphertext, nonce, and key ID are persisted; raw tokens are never stored in plaintext in the outbox or invitation/auth tables.
+- **Single active key**: this implementation supports one configured key ID/key per deployment. A Worker decrypts only rows whose stored key ID matches; a mismatch becomes a terminal failure with a safe error code and no plaintext exposure.
+- **Rotation procedure**: drain pending/processing outbox rows under the old key (stop accepting new email-producing mutations or let the queue drain), deploy the new key ID/key to API and Worker together, then verify new rows carry the new key ID. Do not mix keys between API and Worker.
+- **Recovery**: if retained ciphertext or a database backup must be decrypted, restore the exact key ID/key that produced it in a controlled environment. Keep archived keys in a secure secret store with access controls; never commit them or paste them into logs/tickets.
+- **Retention**: the Worker periodically marks due pending/processing rows expired, expires invitations, and deletes delivered/terminal/expired rows older than `OUTBOX_RETENTION_DAYS`. Unsent rows past `expires_at` are never sent.
 
 ## Provision the runtime database role
 
@@ -75,7 +89,7 @@ The migration role owns the schema. Application processes must connect as `omicx
 
 On a fresh PostgreSQL volume, Compose automatically runs `infrastructure/docker/postgres/init/001_app_role.sql`, which creates or repairs the development `omicx_app` login with the development password.
 
-Existing Step 01 volumes do **not** rerun init scripts. Provision the role once:
+Existing Step 01/02 volumes do **not** rerun init scripts. Provision the role once:
 
 ```powershell
 Get-Content .\infrastructure\docker\postgres\init\001_app_role.sql -Raw |
@@ -111,7 +125,7 @@ docker compose -f infrastructure/docker/compose.yaml port mailpit 8025
 
 Expected outputs are `127.0.0.1:55432`, `127.0.0.1:55433`, `127.0.0.1:1025`, and `127.0.0.1:8025`.
 
-Open `http://127.0.0.1:8025` to inspect captured verification and reset emails. Messages are development-only and are not a durable mailbox.
+Open `http://127.0.0.1:8025` to inspect captured messages. Messages are development-only and are not a durable mailbox; Mailpit receives them only after the Worker delivers the corresponding encrypted outbox row.
 
 ## Apply migrations explicitly
 
@@ -123,10 +137,15 @@ cargo run -p omicx-migrate
 
 `omicx-migrate` is the dedicated migration process. It uses embedded SQLx migrations from `backend/migrations`, applies them, and exits. API and Worker startup never apply migrations.
 
-- Migration `0002_identity_organizations.sql` creates the identity tables, RLS policies, security-definer functions, and `omicx_app` grants.
-- Applied migrations are idempotent; rerunning the binary on an up-to-date database exits successfully.
-- Do not edit an applied migration in place; add a new numbered migration such as `0003_...sql`.
-- Because SQLx embeds migration files at compile time, rebuild the migrate binary after changing migration files.
+- `0001_foundation.sql`: Step 01 foundation metadata.
+- `0002_identity_organizations.sql`: identity tables, sessions, Organizations, initial Memberships, RLS, Step 02 security-definer functions, and `omicx_app` grants.
+- `0003_step02_security_remediation.sql`: encrypted email outbox, append-only audit events, split credential/non-credential lookups, auth audit recording, and related grants.
+- `0004_step03_workspace_access.sql`: Step 03 Client Businesses, Teams, Team Memberships, Supervisor assignments, Invitations and relational scope, RLS, validation/last-Owner triggers, security-definer mutations, and grants.
+- `0005_step03_hardening.sql`: qualified function references, serialized last-active-Owner invariant, and compensating scope reconciliation/audit behavior on suspension/removal.
+- `0006_step03_invitation_expiry.sql`: persistent invitation expiry lookup and defensive validation trigger hardening.
+- `0007_step02_outbox_claim_qualify.sql`: qualifies outbox claim columns to prevent SQL ambiguity.
+
+Applied migrations are idempotent; rerunning the binary on an up-to-date database exits successfully. Do not edit an applied historical migration in place; add a new numbered forward migration. `backend/crates/omicx-runtime/build.rs` emits `cargo:rerun-if-changed` for the migrations directory so new/edited migration files trigger a rebuild of embedded migrations.
 
 ## Run the API
 
@@ -141,7 +160,8 @@ Expected startup behavior:
 - Fails non-zero with safe output when configuration is invalid or PostgreSQL is unavailable.
 - Uses `DATABASE_URL` (`omicx_app`) for request handling.
 - Logs a warning and continues when Redis is unavailable; PostgreSQL is still ready.
-- Serves authentication and recovery endpoints, but those endpoints return a safe `503` while Redis is unavailable. They never bypass rate limits.
+- Serves authentication, recovery, invitation preview/accept, and workspace endpoints, but sensitive auth/recovery/invitation preview/accept endpoints return a safe `503` while Redis is unavailable. They never bypass rate limits.
+- Enqueues verification, password-reset, and invitation emails into the encrypted outbox in the same transaction as the domain write. API handlers never connect to SMTP synchronously.
 - Binds `127.0.0.1:8080` in development and serves until Ctrl+C (or SIGTERM on Unix).
 - Closes the PostgreSQL pool within `SHUTDOWN_GRACE_SECONDS` after shutdown starts.
 
@@ -158,17 +178,28 @@ Expected:
 - `/health/live`: HTTP `200`, `{"status":"ok"}`.
 - `/health/ready`: HTTP `200` with `status: "ready"` and `checks.database: "ok"` when PostgreSQL is reachable. `checks.cache` is `"ok"` or `"degraded"`; Redis degradation alone does not change the HTTP status.
 - If PostgreSQL becomes unavailable, `/health/ready` returns HTTP `503`, `status: "unavailable"`, `checks.database: "unavailable"`, and still reports `checks.cache` independently.
-- No response or log entry contains database passwords, Redis passwords, SMTP credentials, session tokens, or reset tokens.
+- Responses include restrictive security headers including `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, CSP `default-src 'none'; frame-ancestors 'none'`, and `Cache-Control: no-store`.
+- No response or log entry contains database passwords, Redis passwords, SMTP credentials, session tokens, reset/verification/invitation tokens, outbox keys, or decrypted payloads.
 
 ## Run the Worker
 
-From `backend/`:
+From `backend/` in a separate terminal:
 
 ```powershell
 cargo run -p omicx-worker
 ```
 
-The Worker connects to PostgreSQL, verifies it, performs a bounded Redis health check, logs `worker dependency health` and readiness, and waits for a shutdown signal. PostgreSQL failure exits non-zero; Redis failure reports `cache = "degraded"` and continues. There is no business job loop in Step 02.
+The Worker connects to PostgreSQL, verifies readiness, performs a bounded Redis health check, validates SMTP and outbox key configuration, logs dependency health, and starts the outbox loop. PostgreSQL failure exits non-zero; Redis failure reports `cache = "degraded"` and continues because outbox delivery is database-backed.
+
+Worker behavior:
+
+- Polls `email_outbox_claim` (atomic `FOR UPDATE SKIP LOCKED` claim with lease), decrypts matching-key rows, sends through SMTP, and marks delivered or schedules bounded retry; exhausted attempts become `terminal_failed` with a safe error code.
+- Recovers abandoned leases after crashes/restarts; restarting the Worker does not duplicate already delivered rows.
+- Periodically expires due Organizations invitations (`expire_organization_invitations`) and deletes delivered/terminal/expired outbox rows past retention.
+- Logs only counts/status metrics and safe error classes; never logs recipients, tokens, or decrypted payloads.
+- Stops polling and closes its pool within `SHUTDOWN_GRACE_SECONDS` on Ctrl+C/SIGTERM.
+
+The Worker has no messaging/CRM business job loop beyond the email outbox, invitation expiry, and retention maintenance required by this milestone.
 
 ## Run the dashboard and widget
 
@@ -183,16 +214,19 @@ pnpm dev:widget
 
 Open `https://127.0.0.1:5173` for the dashboard and `http://127.0.0.1:5174` for the Website Chat widget. The dashboard uses a self-signed Vite certificate; accept the browser warning for local development. If the browser refuses the certificate, do not switch the API to insecure cookies—fix the local certificate acceptance instead.
 
-The dashboard flow is real and English-only:
+The dashboard flow is real and English-only. Start API and Worker before exercising email flows:
 
-1. Create an account at `/register`.
-2. Open the captured verification email in Mailpit and use its link.
+1. Create an account at `/register`; the API enqueues an encrypted verification email.
+2. Open the verification email delivered by the Worker in Mailpit and use its link. The URL token is removed via router replacement before verification completes.
 3. Sign in at `/login`.
 4. Create the initial BPO Organization at `/onboarding`.
-5. View the real account and Organization data at `/dashboard`.
-6. Use `/forgot-password` and `/reset-password` to exercise recovery.
+5. Use `/dashboard` and `/workspace/...` for Overview, Client Businesses, Teams/Team Memberships, Members, Invitations, and Supervisor assignments according to the server-returned role and permissions.
+6. Create an invitation as Owner/Administrator, open its Mailpit link at `/accept-invitation` (or sign in with an existing invited account), and accept. Scope and role constraints apply as documented in [`../architecture/step-03-workspace-and-access.md`](../architecture/step-03-workspace-and-access.md).
+7. Use `/forgot-password` and `/reset-password` to exercise recovery; old sessions are revoked after reset.
 
-The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. Its language selection remains in-memory and resets on reload; widget behavior is unchanged in Step 02.
+If the API is temporarily unavailable or returns `503` while restoring `/me`, the dashboard preserves the current route/authenticated state where available and shows a retryable recovery panel instead of treating the session as anonymous. Only HTTP `401` returns to sign-in.
+
+The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. Its language selection remains in-memory and resets on reload; widget behavior is unchanged in Steps 02-03.
 
 Production-style local builds:
 
@@ -202,7 +236,7 @@ pnpm --filter @omicx/dashboard preview
 pnpm --filter @omicx/widget preview
 ```
 
-The dashboard preview at `https://127.0.0.1:4173` is a static build smoke check. It has no API proxy, so use the Vite development server for the full authentication flow. The widget preview remains a UI smoke check.
+The dashboard preview at `https://127.0.0.1:4173` is a static build smoke check. It has no API proxy, so use the Vite development server for the full authentication/workspace flows. The widget preview remains a UI smoke check.
 
 Regenerate OpenAPI artifacts after changing backend API contracts:
 
@@ -225,9 +259,12 @@ From `backend/` with PostgreSQL, Redis, and the provisioned runtime role availab
 $env:DATABASE_URL = 'postgres://omicx_app:omicx_app_dev_password@127.0.0.1:55432/omicx'
 $env:MIGRATION_DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:55432/omicx'
 $env:REDIS_URL = 'redis://127.0.0.1:55433/0'
+$env:APP_PUBLIC_URL = 'https://127.0.0.1:5173'
+$env:EMAIL_SMTP_URL = 'smtp://127.0.0.1:1025'
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo audit --deny warnings
 ```
 
 From `frontend/`:
@@ -239,9 +276,17 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm audit --prod --audit-level high
+pnpm audit --audit-level high
 ```
 
-See [`testing.md`](testing.md) for test coverage and CI details.
+From repository root:
+
+```powershell
+docker compose -f infrastructure/docker/compose.yaml config --quiet
+```
+
+See [`testing.md`](testing.md) for test coverage, live integration checks, the Redis outage drill, and CI/security workflow details.
 
 ## Stop or reset local infrastructure
 
@@ -264,5 +309,7 @@ Never use broad cleanup commands that remove unrelated containers, volumes, or n
 - **`password authentication failed for user "omicx_app"`**: the role was not provisioned. Run the provisioning command above or recreate only the OMICX volume.
 - **`permission denied for table ...`**: the runtime URL is probably using the migration role or the migration grants were not applied. Run `omicx-migrate` with `MIGRATION_DATABASE_URL` and confirm `DATABASE_URL` uses `omicx_app`.
 - **Browser does not store the session cookie**: use the HTTPS dashboard URL. `__Host-` cookies require `Secure`, `Path=/`, and no `Domain`; local HTTP cannot satisfy those rules.
-- **Verification email is missing**: check Mailpit at `http://127.0.0.1:8025` and the API logs. Do not inspect or copy tokens into logs or issue reports.
-- **Authentication returns `503` while `/health/ready` is `200`**: Redis is degraded. Restore Redis; do not disable rate limiting to work around the outage.
+- **Verification/reset/invitation email is missing**: confirm `omicx-worker` is running, check Mailpit at `http://127.0.0.1:8025`, and inspect Worker logs/outbox status. A key ID mismatch or exhausted retries becomes a safe terminal failure; do not inspect or copy raw tokens into logs or issue reports.
+- **API fails startup with missing email payload key in production**: set explicit `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID` and base64 32-byte `EMAIL_PAYLOAD_ENCRYPTION_KEY` for both API and Worker. Do not use development defaults in production.
+- **Authentication or invitation preview/accept returns `503` while `/health/ready` is `200`**: Redis is degraded. Restore Redis; do not disable rate limiting to work around the outage.
+- **Employee action returns `403` or `409`**: check the server-returned role/permissions and conflict code. Examples: `last_active_owner`, `scope_conflict`, `supervisor_cannot_join_team`, `invitation_email_occupied`, `organization_exists`. The UI explains these errors; resolve scope conflicts rather than retrying blindly.

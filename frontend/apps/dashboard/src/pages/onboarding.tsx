@@ -40,6 +40,7 @@ export function OnboardingPage() {
     try {
       const result = await createOrganization({ name: name.trim() });
       setMembership(result.membership);
+      await refresh();
       navigate('/dashboard', { replace: true });
     } catch (error) {
       if (error instanceof ApiClientError && error.code === 'organization_exists') {

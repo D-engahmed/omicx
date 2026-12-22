@@ -1,11 +1,18 @@
 use std::future::Future;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use omicx_api::email::{EmailSender, SmtpEmailSender};
+use omicx_api::outbox::{
+    OutboxCipher, outbox_counts_by_status, process_outbox_batch, run_outbox_maintenance,
+};
 use omicx_runtime::cache::{Cache, CacheHealth};
-use omicx_runtime::config::RuntimeConfig;
+use omicx_runtime::config::{RuntimeConfig, WorkerConfig};
 use omicx_runtime::database;
 use omicx_runtime::errors::RuntimeError;
 use sqlx::PgPool;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 /// Startup dependency status reported by the Worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,27 +21,121 @@ pub struct StartupStatus {
     pub cache: CacheHealth,
 }
 
-/// Minimal Step 01 Worker: validates dependencies, reports health, and waits
-/// for shutdown. It intentionally runs no business jobs or busy loop.
+/// Worker process: verifies dependencies, dispatches the encrypted transactional
+/// email outbox, expires invitations, and cleans terminal outbox rows.
 pub struct Worker {
     pool: PgPool,
     cache: Cache,
     shutdown_grace_seconds: u64,
+    shutdown_tx: Option<watch::Sender<bool>>,
+    task: Option<JoinHandle<()>>,
 }
 
 impl Worker {
     pub async fn start(config: &RuntimeConfig) -> Result<(Self, StartupStatus), RuntimeError> {
-        let pool = database::connect(&config.database).await?;
+        let worker_config = WorkerConfig::from_runtime(config.clone())?;
+        Self::start_with_config(&worker_config).await
+    }
+
+    pub async fn start_with_config(
+        config: &WorkerConfig,
+    ) -> Result<(Self, StartupStatus), RuntimeError> {
+        let pool = database::connect(&config.runtime.database).await?;
         database::health_check(&pool).await?;
 
-        let cache = Cache::new(&config.cache)?;
+        let cache = Cache::new(&config.runtime.cache)?;
         let cache_status = cache.health_check().await;
+
+        let sender: Arc<dyn EmailSender> = Arc::new(
+            SmtpEmailSender::new(&config.email, &config.public_url)
+                .map_err(|_| RuntimeError::Startup("email sender configuration is invalid"))?,
+        );
+        let cipher = Arc::new(OutboxCipher::from_config(&config.email_payload_key));
+        let worker_id = format!(
+            "worker-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or_default()
+        );
+        let poll_interval = Duration::from_millis(config.poll_interval_milliseconds);
+        let batch_size = i32::try_from(config.outbox_batch_size).unwrap_or(10);
+        let lease_seconds = i32::try_from(config.outbox_lease_seconds).unwrap_or(60);
+        let retention_days = i32::try_from(config.outbox_retention_days).unwrap_or(7);
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let task_pool = pool.clone();
+
+        let task = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(poll_interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut tick: u64 = 0;
+            loop {
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        match process_outbox_batch(
+                            &task_pool,
+                            sender.as_ref(),
+                            &cipher,
+                            &worker_id,
+                            batch_size,
+                            lease_seconds,
+                        )
+                        .await
+                        {
+                            Ok(stats) if stats.claimed > 0 => {
+                                tracing::info!(
+                                    claimed = stats.claimed,
+                                    delivered = stats.delivered,
+                                    retry_scheduled = stats.retry_scheduled,
+                                    terminal_failed = stats.terminal_failed,
+                                    "outbox batch processed"
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(error = %error, "outbox batch failed");
+                            }
+                        }
+
+                        tick = tick.wrapping_add(1);
+                        if tick == 1 || tick.is_multiple_of(10) {
+                            match run_outbox_maintenance(&task_pool, retention_days).await {
+                                Ok((expired, deleted)) if expired > 0 || deleted > 0 => {
+                                    tracing::info!(
+                                        expired_invitations = expired,
+                                        deleted_outbox_rows = deleted,
+                                        "outbox maintenance completed"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    tracing::warn!(error = %error, "outbox maintenance failed");
+                                }
+                            }
+                            if let Ok(counts) = outbox_counts_by_status(&task_pool).await {
+                                for (status, count) in counts {
+                                    tracing::info!(outbox_status = %status, count, "outbox status metric");
+                                }
+                            }
+                        }
+                    }
+                    changed = shutdown_rx.changed() => {
+                        if changed.is_err() || *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
 
         Ok((
             Self {
                 pool,
                 cache,
-                shutdown_grace_seconds: config.shutdown_grace_seconds,
+                shutdown_grace_seconds: config.runtime.shutdown_grace_seconds,
+                shutdown_tx: Some(shutdown_tx),
+                task: Some(task),
             },
             StartupStatus {
                 database_ok: true,
@@ -49,8 +150,16 @@ impl Worker {
         (database_ok, cache)
     }
 
-    pub async fn shutdown(self) {
+    pub async fn shutdown(mut self) {
         let grace = Duration::from_secs(self.shutdown_grace_seconds);
+        if let Some(shutdown_tx) = self.shutdown_tx.take() {
+            let _ = shutdown_tx.send(true);
+        }
+        if let Some(task) = self.task.take()
+            && tokio::time::timeout(grace, task).await.is_err()
+        {
+            tracing::warn!("outbox worker task did not stop within shutdown grace period");
+        }
         if tokio::time::timeout(grace, self.pool.close())
             .await
             .is_err()

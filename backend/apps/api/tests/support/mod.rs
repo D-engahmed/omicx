@@ -13,9 +13,10 @@ use axum::response::Response;
 use omicx_api::auth::SecurityConfig;
 use omicx_api::email::{CapturingEmailSender, EmailSender};
 use omicx_api::identity::password::PasswordService;
+use omicx_api::outbox::{OutboxCipher, OutboxRunStats, process_outbox_batch};
 use omicx_api::{AppState, build_router};
 use omicx_runtime::cache::Cache;
-use omicx_runtime::config::{CacheConfig, DatabaseConfig};
+use omicx_runtime::config::{CacheConfig, DatabaseConfig, EmailPayloadKeyConfig, Environment};
 use omicx_runtime::database;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -117,6 +118,12 @@ pub async fn run_migrations() -> PgPool {
     admin
 }
 
+pub fn outbox_cipher() -> Arc<OutboxCipher> {
+    let config = EmailPayloadKeyConfig::from_env(Environment::Development)
+        .expect("development outbox key configuration should parse");
+    Arc::new(OutboxCipher::from_config(&config))
+}
+
 pub fn build_test_router(
     pool: PgPool,
     cache: Cache,
@@ -129,6 +136,7 @@ pub fn build_test_router(
         request_timeout: Duration::from_secs(30),
         security,
         email_sender,
+        outbox_cipher: outbox_cipher(),
         password_service: PasswordService::new().expect("password service should initialize"),
     };
     build_router(state, &[ALLOWED_ORIGIN.to_owned()])
@@ -238,6 +246,110 @@ impl TestApp {
     ) -> Response {
         self.request(method, uri, body, Some(ALLOWED_ORIGIN), cookie)
             .await
+    }
+
+    /// Delivers only pending outbox messages for one recipient. Existing
+    /// integration tests use unique email addresses and run concurrently, so
+    /// draining the global queue from every test would let one test steal
+    /// another test's captured message.
+    pub async fn deliver_outbox_for(&self, recipient: &str) -> usize {
+        let rows = sqlx::query_as::<
+            _,
+            (
+                uuid::Uuid,
+                String,
+                uuid::Uuid,
+                Vec<u8>,
+                Vec<u8>,
+                String,
+                Option<uuid::Uuid>,
+            ),
+        >(
+            "SELECT id, kind, context_id, payload_ciphertext, nonce, key_id, organization_id
+             FROM email_outbox
+             WHERE status = 'pending'
+             ORDER BY created_at, id",
+        )
+        .fetch_all(&self.admin)
+        .await
+        .expect("pending outbox rows should be readable by migration role");
+        let cipher = outbox_cipher();
+        let mut delivered = 0usize;
+        for (id, kind, context_id, ciphertext, nonce, key_id, _organization_id) in rows {
+            let Ok(payload) = cipher.decrypt(&key_id, &kind, context_id, &nonce, &ciphertext)
+            else {
+                continue;
+            };
+            if !payload.recipient.eq_ignore_ascii_case(recipient.trim()) {
+                continue;
+            }
+            let send_result = match kind.as_str() {
+                "email_verification" => {
+                    self.email
+                        .send_verification_email(&payload.recipient, &payload.token)
+                        .await
+                }
+                "password_reset" => {
+                    self.email
+                        .send_password_reset_email(&payload.recipient, &payload.token)
+                        .await
+                }
+                "organization_invitation" => {
+                    self.email
+                        .send_invitation_email(
+                            &payload.recipient,
+                            &payload.token,
+                            payload
+                                .organization_name
+                                .as_deref()
+                                .unwrap_or("your organization"),
+                        )
+                        .await
+                }
+                _ => continue,
+            };
+            if send_result.is_ok() {
+                sqlx::query(
+                    "UPDATE email_outbox
+                     SET status = 'delivered', delivered_at = NOW(), lease_owner = NULL,
+                         lease_expires_at = NULL, updated_at = NOW(), attempt_count = attempt_count + 1
+                     WHERE id = $1 AND status = 'pending'",
+                )
+                .bind(id)
+                .execute(&self.admin)
+                .await
+                .expect("marking targeted outbox row delivered should succeed");
+                delivered += 1;
+            }
+        }
+        delivered
+    }
+
+    /// Drains the durable outbox using the test capturing sender. The HTTP API
+    /// itself never performs synchronous email delivery.
+    pub async fn drain_outbox(&self) -> OutboxRunStats {
+        let mut total = OutboxRunStats::default();
+        let cipher = outbox_cipher();
+        loop {
+            let stats = process_outbox_batch(
+                &self.pool,
+                &self.email,
+                cipher.as_ref(),
+                "test-worker",
+                50,
+                60,
+            )
+            .await
+            .expect("outbox drain should succeed");
+            total.claimed += stats.claimed;
+            total.delivered += stats.delivered;
+            total.retry_scheduled += stats.retry_scheduled;
+            total.terminal_failed += stats.terminal_failed;
+            if stats.claimed == 0 {
+                break;
+            }
+        }
+        total
     }
 }
 
@@ -350,6 +462,7 @@ pub async fn register_and_verify(app: &TestApp, email: &str, password: &str) -> 
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     let body = response_json(response).await;
 
+    app.deliver_outbox_for(email).await;
     let messages = app.email.take_messages().await;
     let verification = messages
         .into_iter()

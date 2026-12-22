@@ -16,6 +16,7 @@ const PASSWORD: &str = "Correct Password 42";
 const NEW_PASSWORD: &str = "Replacement Password 43";
 
 async fn take_email(app: &TestApp, to: &str, kind: EmailKind) -> CapturedEmail {
+    app.deliver_outbox_for(to).await;
     let messages = app.email.take_messages().await;
     messages
         .into_iter()
@@ -689,11 +690,37 @@ async fn suspended_or_removed_membership_blocks_login_and_revokes_sessions() {
         )
         .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let membership_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM organization_memberships WHERE user_account_id = $1 AND state = 'active'",
+    let (membership_id, organization_id): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT id, organization_id FROM organization_memberships
+         WHERE user_account_id = $1 AND state = 'active'",
     )
     .bind(account_id)
     .fetch_one(&app.admin)
+    .await
+    .unwrap();
+
+    // The database must always retain at least one active Owner. Add a second
+    // Owner before exercising suspension/removal of the original Owner.
+    let second_owner_account_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO user_accounts
+             (id, email, normalized_email, password_hash, email_verified_at)
+         VALUES ($1, $2, $2, 'not-used-by-this-test', NOW())",
+    )
+    .bind(second_owner_account_id)
+    .bind(unique_email("suspension-second-owner"))
+    .execute(&app.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO organization_memberships
+             (id, organization_id, user_account_id, role, state)
+         VALUES ($1, $2, $3, 'owner', 'active')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(organization_id)
+    .bind(second_owner_account_id)
+    .execute(&app.admin)
     .await
     .unwrap();
 
@@ -1114,6 +1141,29 @@ async fn authentication_and_recovery_fail_closed_when_redis_is_unavailable() {
     .await;
     assert_eq!(bad_response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
+    for uri in ["/api/v1/invitations/preview", "/api/v1/invitations/accept"] {
+        let bad_response = send_request_with_source(
+            &bad_app,
+            app.source,
+            Method::POST,
+            uri,
+            Some(json!({ "token": "any-token" })),
+            Some(ALLOWED_ORIGIN),
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(
+            bad_response.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{uri} must fail closed when Redis is unavailable"
+        );
+        assert_eq!(
+            response_error_code(bad_response).await,
+            "service_unavailable"
+        );
+    }
+
     // Existing session and password remain valid.
     assert_eq!(
         app.request(Method::GET, "/api/v1/me", None, None, Some(&cookie))
@@ -1324,6 +1374,41 @@ async fn sensitive_endpoints_enforce_hashed_redis_rate_limit_counters() {
             Method::POST,
             "/api/v1/auth/password/reset",
             Some(json!({ "token": "any-token", "new_password": NEW_PASSWORD })),
+            None,
+        )
+        .await;
+    assert_429(&response, "900");
+    assert_eq!(response_error_code(response).await, "rate_limited");
+
+    // Invitation preview source limit (120/15 minutes).
+    let preview_key = format!(
+        "omicx:ratelimit:invitation_preview:source:{}",
+        sha256_base64(&source)
+    );
+    assert!(!preview_key.contains(&source));
+    seed(&app.cache, &preview_key, 120, 900).await;
+    let response = app
+        .api_json(
+            Method::POST,
+            "/api/v1/invitations/preview",
+            Some(json!({ "token": "any-token" })),
+            None,
+        )
+        .await;
+    assert_429(&response, "900");
+    assert_eq!(response_error_code(response).await, "rate_limited");
+
+    // Invitation acceptance source limit (60/15 minutes).
+    let accept_key = format!(
+        "omicx:ratelimit:invitation_accept:source:{}",
+        sha256_base64(&source)
+    );
+    seed(&app.cache, &accept_key, 60, 900).await;
+    let response = app
+        .api_json(
+            Method::POST,
+            "/api/v1/invitations/accept",
+            Some(json!({ "token": "any-token", "password": NEW_PASSWORD })),
             None,
         )
         .await;

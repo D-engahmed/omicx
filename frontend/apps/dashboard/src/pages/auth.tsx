@@ -1,6 +1,6 @@
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import {
   ApiClientError,
   forgotPassword,
@@ -19,7 +19,31 @@ import {
   PasswordField,
   PasswordRequirements,
 } from '../components';
+import { SessionRecovery } from '../layout';
 import { describeError, validateEmail, validatePassword } from '../validation';
+
+/**
+ * Captures a token from the initial query string once and removes it from the
+ * visible URL and browser history with replace navigation (no reload).
+ * The token is kept only in component state so React StrictMode re-runs do not
+ * lose it or cause duplicate consumption.
+ */
+export function useUrlToken(): string {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [token] = useState(() => new URLSearchParams(location.search).get('token')?.trim() ?? '');
+  const cleaned = useRef(false);
+
+  useEffect(() => {
+    if (cleaned.current || location.search === '') {
+      return;
+    }
+    cleaned.current = true;
+    navigate({ pathname: location.pathname, search: '' }, { replace: true });
+  }, [location.pathname, location.search, navigate]);
+
+  return token;
+}
 
 function AuthenticatedRedirect() {
   const { state } = useAuth();
@@ -38,6 +62,9 @@ export function LoginPage() {
 
   if (state.status === 'loading') {
     return <LoadingScreen message="Restoring your session…" />;
+  }
+  if (state.status === 'unavailable') {
+    return <SessionRecovery />;
   }
   if (state.status === 'authenticated') {
     return <AuthenticatedRedirect />;
@@ -133,6 +160,9 @@ export function RegisterPage() {
 
   if (state.status === 'loading') {
     return <LoadingScreen message="Checking your session…" />;
+  }
+  if (state.status === 'unavailable') {
+    return <SessionRecovery />;
   }
   if (state.status === 'authenticated') {
     return <AuthenticatedRedirect />;
@@ -269,8 +299,7 @@ export function RegisterPage() {
 }
 
 export function VerifyEmailPage() {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get('token')?.trim() ?? '';
+  const token = useUrlToken();
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const startedToken = useRef<string | null>(null);
@@ -335,6 +364,9 @@ export function ForgotPasswordPage() {
 
   if (state.status === 'loading') {
     return <LoadingScreen message="Checking your session…" />;
+  }
+  if (state.status === 'unavailable') {
+    return <SessionRecovery />;
   }
   if (state.status === 'authenticated') {
     return <AuthenticatedRedirect />;
@@ -412,8 +444,7 @@ export function ForgotPasswordPage() {
 }
 
 export function ResetPasswordPage() {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get('token')?.trim() ?? '';
+  const token = useUrlToken();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState<string | null>(null);

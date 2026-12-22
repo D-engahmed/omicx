@@ -1,6 +1,6 @@
 # OMICX
 
-OMICX is a multi-tenant customer support and business messaging platform. This repository contains the Step 01 foundation plus the Step 02 identity/security remediation and Step 03 Organization Workspace and Access Management milestone: a runnable Rust/Axum API, a Rust Worker, an explicit migration binary, a React/TypeScript staff dashboard, the bilingual Website Chat widget shell, local PostgreSQL/Redis/Mailpit infrastructure, automated tests, and CI.
+OMICX is a multi-tenant customer support and business messaging platform. This repository contains the Step 01 foundation plus the Step 02 identity/security remediation and Step 03 Organization Workspace and Access Management milestone: a runnable Rust/Axum API, a Rust Worker, an explicit migration binary, a React/TypeScript staff dashboard with an anonymous landing page and searchable public documentation, the bilingual Website Chat widget shell, official OMICX brand assets, local PostgreSQL/Redis/Mailpit infrastructure, automated tests, and CI.
 
 Product requirements and architecture decisions live in [`docs/PRD.md`](docs/PRD.md), [`docs/GLOSSARY.md`](docs/GLOSSARY.md), and the canonical decision log in [`docs/adr/`](docs/adr/README.md). Implementation and audit evidence live in:
 
@@ -8,6 +8,7 @@ Product requirements and architecture decisions live in [`docs/PRD.md`](docs/PRD
 - [`docs/architecture/step-02-security-remediation.md`](docs/architecture/step-02-security-remediation.md)
 - [`docs/architecture/step-03-workspace-and-access.md`](docs/architecture/step-03-workspace-and-access.md)
 - [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md)
+- [`docs/design/brand-and-frontend-guidelines.md`](docs/design/brand-and-frontend-guidelines.md)
 
 The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this repository does not invent validation results or claim Step 03 completes the V1 freeze gate.
 
@@ -35,7 +36,15 @@ The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this re
 - Supervisor-to-Client-Business assignments: separate table, same-Organization, active Supervisor Membership required, multiple Client Businesses allowed, assigned-business read scope; no Team Membership or customer-facing reply permission.
 - Organization Invitations: 7-day expiry, single-use 256-bit opaque token stored only as SHA-256 hash, role-specific relational scope storage, Owner/Administrator restrictions (Owner cannot directly invite Owner; Administrator limited to Supervisor/Support Agent invitations), resend token rotation, revocation, encrypted outbox delivery, atomic existing-account/new-account acceptance, occupying-Membership conflict handling, and immutable scope at runtime.
 - Real English-only dashboard workspace UI for Overview, Client Businesses, Teams and Team Memberships, Members/roles/states, Invitations, Supervisor assignments, and `/accept-invitation`, with server-derived permissions, conflict/expiry explanations, loading/empty/error states, accessibility, and duplicate-submit prevention.
+- Official OMICX brand integration and frontend redesign: official SVG logo/icon assets copied unchanged, Navy (`#172B4D`) / Blue (`#2457C5`) design tokens, an anonymous landing page at `/` with implemented-scope-only copy and real CTAs, public searchable documentation at `/docs`, split navy/white authentication and onboarding panels, a navy workspace shell with responsive mobile navigation, and a restyled bilingual widget shell preserving English/Arabic, LTR/RTL, metadata, and tests.
+- Forward-only migration `0008_step03_client_business_timezone_fix.sql` qualifies the `pg_timezone_names` lookup in `create_client_business()` to resolve the output-column `name` ambiguity while preserving authorization, validation, defaults, grants, security-definer ownership, pinned `search_path`, and audit behavior.
 - Generated OpenAPI contract and TypeScript API client types, contract tests, and CI drift checks.
+
+### Brand and frontend guidelines
+
+- The official OMICX SVG package is the sole source for logo, symbol, favicon, and app-icon assets; assets are copied unchanged and never redrawn. Only runtime assets are committed; reference archives are not tracked.
+- Reusable React surfaces, CSS token modules, accessibility rules, motion/reduced-motion expectations, copy boundaries, responsive targets, and visual review evidence are documented in [`docs/design/brand-and-frontend-guidelines.md`](docs/design/brand-and-frontend-guidelines.md).
+- Public landing and documentation copy describes only implemented functionality and explicitly states current limitations. Unimplemented inbox, WhatsApp, production Website Chat connectivity, analytics, billing, automations, AI, campaigns, and placeholder business data are not claimed or shown.
 
 ### Out of scope / deferred
 
@@ -77,7 +86,7 @@ The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this re
 | Biome | `2.6.11` |
 | OpenAPI client generator | `swagger-typescript-api` `13.15.0` |
 
-Exact Rust dependency versions are pinned in [`backend/Cargo.toml`](backend/Cargo.toml) and resolved in [`backend/Cargo.lock`](backend/Cargo.lock). Frontend dependency versions are pinned in the workspace manifests and resolved in [`frontend/pnpm-lock.yaml`](frontend/pnpm-lock.yaml). Docker images are pinned to exact patch versions and immutable digests in [`infrastructure/docker/compose.yaml`](infrastructure/docker/compose.yaml). `js-yaml` is overridden to `4.3.2` as a development-only generator toolchain security patch (`pnpm audit` is clean).
+Exact Rust dependency versions are pinned in [`backend/Cargo.toml`](backend/Cargo.toml) and resolved in [`backend/Cargo.lock`](backend/Cargo.lock). Frontend dependency versions are pinned in the workspace manifests and resolved in [`frontend/pnpm-lock.yaml`](frontend/pnpm-lock.yaml). Docker images are pinned to exact patch versions and immutable digests in [`infrastructure/docker/compose.yaml`](infrastructure/docker/compose.yaml). `js-yaml` is overridden to `4.3.2` as a development-only generator toolchain security patch; both frontend audit scopes were clean locally on 2026-12-22 after that override (details and historical network notes in [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md)).
 
 The project type-checks with TypeScript `7.1.2`. TypeScript 7 removed the legacy JavaScript compiler API that older OpenAPI generators rely on, so API types are generated with `swagger-typescript-api` (which bundles its own generator toolchain) from the committed OpenAPI contract.
 
@@ -127,7 +136,7 @@ pnpm dev:dashboard
 pnpm dev:widget
 ```
 
-Open `https://127.0.0.1:5173` for the dashboard (accept the self-signed development certificate), `http://127.0.0.1:5174` for the widget, and `http://127.0.0.1:8025` for Mailpit. Verification, reset, and invitation emails are encrypted in the transactional outbox by the API and delivered by the Worker to Mailpit; if the Worker is not running, no email is delivered. The `.env.example` runtime URL uses `omicx_app`; migrations use `MIGRATION_DATABASE_URL` for the schema-owning role. Never run the API or Worker as the migration role.
+Open `https://127.0.0.1:5173` for the dashboard (accept the self-signed development certificate), `http://127.0.0.1:5174` for the widget, and `http://127.0.0.1:8025` for Mailpit. Anonymous visitors to `/` see the public landing page and can read `/docs`; authenticated users continue to `/onboarding` or `/workspace`. Verification, reset, and invitation emails are encrypted in the transactional outbox by the API and delivered by the Worker to Mailpit; if the Worker is not running, no email is delivered. The `.env.example` runtime URL uses `omicx_app`; migrations use `MIGRATION_DATABASE_URL` for the schema-owning role. Never run the API or Worker as the migration role.
 
 Smoke checks:
 
@@ -176,7 +185,15 @@ docker compose -f infrastructure/docker/compose.yaml config --quiet
 docker compose -f infrastructure/docker/compose.yaml ps
 ```
 
-Test architecture, CI jobs, security workflow, and manual live integration expectations are documented in [`docs/development/testing.md`](docs/development/testing.md). GitHub branch protection is not claimed to be enabled; required manual settings and the advisory exception process are in [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md). No advisory exceptions are currently required.
+Local secret scan (gitleaks `8.30.1`):
+
+```powershell
+gitleaks git --no-banner --redact --exit-code 1 .
+```
+
+The repository contains one exact-fingerprint `.gitleaksignore` entry for the documented non-secret development placeholder in `.env.example`; there is no broad allowlist and scanning is not disabled. See [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md) for classification details.
+
+Test architecture, CI jobs, security workflow, and manual live integration expectations are documented in [`docs/development/testing.md`](docs/development/testing.md). Remote PR #3 CI and Security checks passed on 2026-12-22 (including `Dependency review` after enabling GitHub Dependency Graph); GitHub branch protection is not claimed to be enabled. Required manual settings, Dependency Graph/Dependency Review verification and fallback steps, the Rust static-analysis coverage note, and the advisory exception process are in [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md). No advisory exceptions are currently required.
 
 ## Repository structure
 
@@ -187,7 +204,7 @@ Test architecture, CI jobs, security workflow, and manual live integration expec
 ├── backend/
 │   ├── Cargo.toml / Cargo.lock
 │   ├── rust-toolchain.toml
-│   ├── migrations/{0001_foundation.sql,0002_identity_organizations.sql,0003_step02_security_remediation.sql,0004_step03_workspace_access.sql,0005_step03_hardening.sql,0006_step03_invitation_expiry.sql,0007_step02_outbox_claim_qualify.sql}
+│   ├── migrations/{0001_foundation.sql,0002_identity_organizations.sql,0003_step02_security_remediation.sql,0004_step03_workspace_access.sql,0005_step03_hardening.sql,0006_step03_invitation_expiry.sql,0007_step02_outbox_claim_qualify.sql,0008_step03_client_business_timezone_fix.sql}
 │   ├── crates/omicx-runtime/
 │   └── apps/{api,migrate,worker}/
 ├── contracts/openapi/openapi.json
@@ -195,6 +212,7 @@ Test architecture, CI jobs, security workflow, and manual live integration expec
 │   ├── PRD.md and GLOSSARY.md
 │   ├── adr/ (canonical decision log, ADR-0001 through ADR-0013)
 │   ├── architecture/{step-01-foundation.md,step-02-identity-and-organization.md,step-02-security-remediation.md,step-03-workspace-and-access.md}
+│   ├── design/brand-and-frontend-guidelines.md
 │   ├── development/{local-development.md,testing.md}
 │   └── security/repository-hardening.md
 ├── frontend/

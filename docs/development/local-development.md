@@ -144,6 +144,7 @@ cargo run -p omicx-migrate
 - `0005_step03_hardening.sql`: qualified function references, serialized last-active-Owner invariant, and compensating scope reconciliation/audit behavior on suspension/removal.
 - `0006_step03_invitation_expiry.sql`: persistent invitation expiry lookup and defensive validation trigger hardening.
 - `0007_step02_outbox_claim_qualify.sql`: qualifies outbox claim columns to prevent SQL ambiguity.
+- `0008_step03_client_business_timezone_fix.sql`: forward-only fix for the `create_client_business` `pg_timezone_names` output-column `name` ambiguity; qualifies the lookup while preserving authorization, validation, Organization derivation, `Africa/Cairo` default, audit behavior, grants, security-definer ownership, and pinned `search_path`.
 
 Applied migrations are idempotent; rerunning the binary on an up-to-date database exits successfully. Do not edit an applied historical migration in place; add a new numbered forward migration. `backend/crates/omicx-runtime/build.rs` emits `cargo:rerun-if-changed` for the migrations directory so new/edited migration files trigger a rebuild of embedded migrations.
 
@@ -214,7 +215,7 @@ pnpm dev:widget
 
 Open `https://127.0.0.1:5173` for the dashboard and `http://127.0.0.1:5174` for the Website Chat widget. The dashboard uses a self-signed Vite certificate; accept the browser warning for local development. If the browser refuses the certificate, do not switch the API to insecure cookies—fix the local certificate acceptance instead.
 
-The dashboard flow is real and English-only. Start API and Worker before exercising email flows:
+The dashboard flow is real and English-only. Anonymous visitors to `/` see the public landing page, and `/docs` provides searchable public documentation of implemented functionality and current limitations. Start API and Worker before exercising email flows:
 
 1. Create an account at `/register`; the API enqueues an encrypted verification email.
 2. Open the verification email delivered by the Worker in Mailpit and use its link. The URL token is removed via router replacement before verification completes.
@@ -226,7 +227,9 @@ The dashboard flow is real and English-only. Start API and Worker before exercis
 
 If the API is temporarily unavailable or returns `503` while restoring `/me`, the dashboard preserves the current route/authenticated state where available and shows a retryable recovery panel instead of treating the session as anonymous. Only HTTP `401` returns to sign-in.
 
-The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. Its language selection remains in-memory and resets on reload; widget behavior is unchanged in Steps 02-03.
+The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. Its language selection remains in-memory and resets on reload; the official OMICX symbol and Navy/Blue palette restyle preserves the bilingual behavior and tests.
+
+Official OMICX brand assets live in `frontend/apps/dashboard/public/brand/` and `frontend/apps/widget/public/brand/` as unchanged copies from the supplied official SVG package. Do not redraw or reformat them; design tokens, component rules, accessibility/motion expectations, and visual review criteria are documented in [`../design/brand-and-frontend-guidelines.md`](../design/brand-and-frontend-guidelines.md).
 
 Production-style local builds:
 
@@ -286,7 +289,7 @@ From repository root:
 docker compose -f infrastructure/docker/compose.yaml config --quiet
 ```
 
-See [`testing.md`](testing.md) for test coverage, live integration checks, the Redis outage drill, and CI/security workflow details.
+See [`testing.md`](testing.md) for test coverage, fresh PostgreSQL 17 migration verification, live integration checks, the Redis outage drill, visual review expectations, and CI/security workflow details.
 
 ## Stop or reset local infrastructure
 

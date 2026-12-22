@@ -1,26 +1,15 @@
-import { PRODUCT_NAME } from '@omicx/shared';
 import type { ReactNode } from 'react';
 import { useId, useState } from 'react';
+import { BrandLogo } from './brand';
 
-export function Brand() {
-  return (
-    <>
-      <span className="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-          <title>OMICX</title>
-          <circle cx="12" cy="12" r="8.4" stroke="currentColor" strokeWidth="2.2" />
-          <path
-            d="m8.4 12.2 2.4 2.4 4.8-5.1"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </span>
-      <span className="brand-wordmark">{PRODUCT_NAME}</span>
-    </>
-  );
+export function Brand({
+  tone = 'primary',
+  decorative = false,
+}: {
+  tone?: 'primary' | 'reversed';
+  decorative?: boolean;
+}) {
+  return <BrandLogo tone={tone} decorative={decorative} />;
 }
 
 export function LoadingScreen({ message = 'Loading…' }: { message?: string }) {

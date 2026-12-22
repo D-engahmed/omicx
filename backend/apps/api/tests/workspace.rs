@@ -4,7 +4,8 @@ use axum::http::{Method, StatusCode};
 use omicx_api::email::EmailKind;
 use serde_json::json;
 use support::{
-    TestApp, login, register_and_verify, response_error_code, response_json, unique_email,
+    TestApp, login, register_and_verify, response_error_code, response_json,
+    response_json_with_status, unique_email,
 };
 use uuid::Uuid;
 
@@ -981,4 +982,254 @@ async fn occupying_membership_and_invalid_role_scope_are_rejected() {
     .execute(&app.pool)
     .await;
     assert!(immutable_scope.is_err());
+}
+
+#[tokio::test]
+async fn client_business_timezone_defaults_validation_authorization_and_audit_are_transactional() {
+    let (app, owner_email, owner_cookie, organization_id) = owner_app().await;
+    let owner_id: Uuid = sqlx::query_scalar("SELECT id FROM user_accounts WHERE email = $1")
+        .bind(&owner_email)
+        .fetch_one(&app.admin)
+        .await
+        .expect("owner account should exist");
+
+    // The timezone validation fix must keep the security-definer contract and
+    // least-privilege grants intact.
+    let (security_definer, function_config, app_can_execute): (bool, Option<Vec<String>>, bool) =
+        sqlx::query_as(
+            "SELECT function_row.prosecdef,
+                    function_row.proconfig,
+                    has_function_privilege('omicx_app', function_row.oid, 'EXECUTE')
+               FROM pg_proc AS function_row
+              WHERE function_row.oid =
+                    'public.create_client_business(text,text)'::regprocedure",
+        )
+        .fetch_one(&app.admin)
+        .await
+        .expect("create_client_business function should exist");
+    assert!(security_definer);
+    assert!(
+        function_config
+            .unwrap_or_default()
+            .iter()
+            .any(|entry| entry == "search_path=pg_catalog, public"),
+        "create_client_business must keep a pinned search_path"
+    );
+    assert!(app_can_execute);
+    let public_grants: i64 = sqlx::query_scalar(
+        "SELECT count(*)
+           FROM pg_proc AS function_row
+          CROSS JOIN LATERAL aclexplode(
+              COALESCE(function_row.proacl, acldefault('f', function_row.proowner))
+          ) AS privilege
+          WHERE function_row.oid =
+                'public.create_client_business(text,text)'::regprocedure
+            AND privilege.grantee = 0",
+    )
+    .fetch_one(&app.admin)
+    .await
+    .expect("function ACL should be readable");
+    assert_eq!(public_grants, 0, "PUBLIC must not execute the function");
+
+    let business_count_before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM client_businesses WHERE organization_id = $1")
+            .bind(organization_id)
+            .fetch_one(&app.admin)
+            .await
+            .expect("client business count should be readable");
+    let audit_count_before: i64 = sqlx::query_scalar(
+        "SELECT count(*)
+           FROM audit_events
+          WHERE organization_id = $1 AND action = 'client_business_created'",
+    )
+    .bind(organization_id)
+    .fetch_one(&app.admin)
+    .await
+    .expect("audit count should be readable");
+    assert_eq!(business_count_before, 0);
+    assert_eq!(audit_count_before, 0);
+
+    // Omitting timezone resolves the documented default and preserves the
+    // Organization derived from the authenticated Membership.
+    let response = app
+        .api_json(
+            Method::POST,
+            "/api/v1/client-businesses",
+            Some(json!({ "name": "Default Timezone Client" })),
+            Some(&owner_cookie),
+        )
+        .await;
+    let default_business = response_json_with_status(response, StatusCode::CREATED).await;
+    assert_eq!(default_business["name"], "Default Timezone Client");
+    assert_eq!(default_business["timezone"], "Africa/Cairo");
+    assert_eq!(default_business["lifecycle_state"], "active");
+    assert_eq!(
+        default_business["organization_id"],
+        organization_id.to_string()
+    );
+    let default_business_id = Uuid::parse_str(
+        default_business["id"]
+            .as_str()
+            .expect("created Client Business should include an id"),
+    )
+    .expect("created Client Business id should be a UUID");
+    let default_audit: (Option<Uuid>, String, String, String) = sqlx::query_as(
+        "SELECT actor_user_id, target_type, outcome, action
+           FROM audit_events
+          WHERE organization_id = $1 AND target_id = $2",
+    )
+    .bind(organization_id)
+    .bind(default_business_id)
+    .fetch_one(&app.admin)
+    .await
+    .expect("successful creation should write one audit event");
+    assert_eq!(
+        default_audit,
+        (
+            Some(owner_id),
+            "client_business".to_owned(),
+            "success".to_owned(),
+            "client_business_created".to_owned(),
+        )
+    );
+
+    // A valid alternate IANA timezone is accepted as supplied.
+    let response = app
+        .api_json(
+            Method::POST,
+            "/api/v1/client-businesses",
+            Some(json!({ "name": "London Timezone Client", "timezone": "Europe/London" })),
+            Some(&owner_cookie),
+        )
+        .await;
+    let london_business = response_json_with_status(response, StatusCode::CREATED).await;
+    assert_eq!(london_business["name"], "London Timezone Client");
+    assert_eq!(london_business["timezone"], "Europe/London");
+    assert_eq!(
+        london_business["organization_id"],
+        organization_id.to_string()
+    );
+
+    // Invalid timezones return the validation error without creating a row or
+    // an audit event.
+    let response = app
+        .api_json(
+            Method::POST,
+            "/api/v1/client-businesses",
+            Some(json!({
+                "name": "Invalid Timezone Client",
+                "timezone": "Mars/Olympus_Mons"
+            })),
+            Some(&owner_cookie),
+        )
+        .await;
+    let invalid_body = response_json_with_status(response, StatusCode::BAD_REQUEST).await;
+    assert_eq!(invalid_body["error"]["code"], "validation_error");
+
+    let business_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM client_businesses WHERE organization_id = $1")
+            .bind(organization_id)
+            .fetch_one(&app.admin)
+            .await
+            .expect("client business count should be readable");
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*)
+           FROM audit_events
+          WHERE organization_id = $1 AND action = 'client_business_created'",
+    )
+    .bind(organization_id)
+    .fetch_one(&app.admin)
+    .await
+    .expect("audit count should be readable");
+    assert_eq!(business_count, 2);
+    assert_eq!(audit_count, 2);
+
+    // Unauthenticated and authenticated-without-membership callers cannot
+    // create Client Businesses.
+    let response = app
+        .api_json(
+            Method::POST,
+            "/api/v1/client-businesses",
+            Some(json!({ "name": "Unauthenticated Client" })),
+            None,
+        )
+        .await;
+    let unauthenticated_body = response_json_with_status(response, StatusCode::UNAUTHORIZED).await;
+    assert_eq!(unauthenticated_body["error"]["code"], "unauthorized");
+
+    let unaffiliated_email = unique_email("workspace-unaffiliated");
+    register_and_verify(&app, &unaffiliated_email, PASSWORD).await;
+    let (unaffiliated_cookie, _) = login(&app, &unaffiliated_email, PASSWORD).await;
+    let response = app
+        .api_json(
+            Method::POST,
+            "/api/v1/client-businesses",
+            Some(json!({ "name": "Unaffiliated Client" })),
+            Some(&unaffiliated_cookie),
+        )
+        .await;
+    let forbidden_body = response_json_with_status(response, StatusCode::FORBIDDEN).await;
+    assert_eq!(
+        forbidden_body["error"]["code"],
+        "active_membership_required"
+    );
+
+    let business_count_after_failures: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM client_businesses WHERE organization_id = $1")
+            .bind(organization_id)
+            .fetch_one(&app.admin)
+            .await
+            .expect("client business count should be readable");
+    let audit_count_after_failures: i64 = sqlx::query_scalar(
+        "SELECT count(*)
+           FROM audit_events
+          WHERE organization_id = $1 AND action = 'client_business_created'",
+    )
+    .bind(organization_id)
+    .fetch_one(&app.admin)
+    .await
+    .expect("audit count should be readable");
+    assert_eq!(business_count_after_failures, 2);
+    assert_eq!(audit_count_after_failures, 2);
+
+    // The business row and its audit event share the caller's transaction:
+    // rolling back the transaction removes both.
+    let mut transaction = app
+        .pool
+        .begin()
+        .await
+        .expect("runtime transaction should begin");
+    sqlx::query("SELECT set_config('app.user_account_id', $1, true)")
+        .bind(owner_id.to_string())
+        .execute(&mut *transaction)
+        .await
+        .expect("transaction-local user context should be set");
+    let rolled_back_id: Uuid = sqlx::query_scalar("SELECT id FROM create_client_business($1, $2)")
+        .bind("Rolled Back Client")
+        .bind("Europe/London")
+        .fetch_one(&mut *transaction)
+        .await
+        .expect("create_client_business should run inside the caller transaction");
+    transaction
+        .rollback()
+        .await
+        .expect("transaction should roll back");
+    let rolled_back_business_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM client_businesses WHERE organization_id = $1 AND id = $2)",
+    )
+    .bind(organization_id)
+    .bind(rolled_back_id)
+    .fetch_one(&app.admin)
+    .await
+    .expect("rollback lookup should succeed");
+    let rolled_back_audit_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM audit_events WHERE organization_id = $1 AND target_id = $2)",
+    )
+    .bind(organization_id)
+    .bind(rolled_back_id)
+    .fetch_one(&app.admin)
+    .await
+    .expect("rollback audit lookup should succeed");
+    assert!(!rolled_back_business_exists);
+    assert!(!rolled_back_audit_exists);
 }

@@ -25,13 +25,52 @@ export function App() {
 
   return (
     <div className="widget-page">
+      <div className="widget-waves" aria-hidden="true">
+        <svg
+          className="widget-wave widget-wave-back"
+          viewBox="0 0 1440 640"
+          preserveAspectRatio="none"
+          focusable="false"
+          aria-hidden="true"
+        >
+          <path d="M-160 310C120 180 340 300 600 250C880 196 1110 84 1620 190L1620 720L-160 720Z" />
+        </svg>
+        <svg
+          className="widget-wave widget-wave-mid"
+          viewBox="0 0 1440 640"
+          preserveAspectRatio="none"
+          focusable="false"
+          aria-hidden="true"
+        >
+          <path d="M-160 410C160 300 380 430 680 340C940 262 1230 280 1620 150L1620 720L-160 720Z" />
+        </svg>
+        <svg
+          className="widget-wave widget-wave-front"
+          viewBox="0 0 1440 640"
+          preserveAspectRatio="none"
+          focusable="false"
+          aria-hidden="true"
+        >
+          <path d="M-160 500C190 392 460 510 760 430C1030 358 1280 410 1620 330L1620 720L-160 720Z" />
+        </svg>
+      </div>
       <section className="widget-shell" aria-labelledby="widget-title" data-testid="widget-shell">
         <header className="widget-header">
-          <div>
-            <p className="widget-brand">
-              {PRODUCT_NAME} · {t('brand')}
-            </p>
-            <p className="widget-stage">{t('stageLabel')}</p>
+          <div className="widget-brand-lockup">
+            <img
+              className="widget-logo"
+              src="/brand/omicx-symbol-primary-color.svg"
+              alt=""
+              aria-hidden="true"
+              width={34}
+              height={34}
+            />
+            <div>
+              <p className="widget-brand">
+                {PRODUCT_NAME} · {t('brand')}
+              </p>
+              <p className="widget-stage">{t('stageLabel')}</p>
+            </div>
           </div>
 
           <fieldset className="language-switcher">

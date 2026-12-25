@@ -50,7 +50,7 @@ $env:MIGRATION_DATABASE_URL = 'postgres://omicx:omicx_dev_password@127.0.0.1:554
 cargo run -p omicx-migrate
 ```
 
-Step 04 adds forward-only migrations `0009`-`0012`; do not edit an applied migration in place. For a disposable fresh database verification (recommended before merging), drop/create a separate database and point `MIGRATION_DATABASE_URL` at it as in `testing.md`.
+Step 04 adds forward-only migrations `0009`-`0013`; do not edit an applied migration in place. For a disposable fresh database verification (recommended before merging), drop/create a separate database and point `MIGRATION_DATABASE_URL` at it as in `testing.md`.
 
 Start API, Worker, and frontend in three terminals:
 

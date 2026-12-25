@@ -158,6 +158,7 @@ cargo run -p omicx-migrate
 - `0010_step04_channel_and_website_functions.sql`: channel lifecycle/configuration functions, credential storage helpers, and Website Chat bootstrap/session/message functions.
 - `0011_step04_conversation_functions.sql`: conversation claim/assign/return/transfer/status, reply, outbound recovery, eligible-handler lookup, and `conversation_transferable_teams` functions.
 - `0012_step04_outbound_webhook_functions.sql`: outbound claim/attempt/status functions, lease reaping, ineligible queue sweep, WhatsApp webhook ingestion/status reconciliation, routing exceptions, and 30-day terminal test-content purge.
+- `0013_step04_outbound_claim_lock_message.sql`: forward-only concurrency fix for `outbound_claim_next`; locks the candidate message row together with the conversation so READ COMMITTED EvalPlanQual rechecks skip a queued row another worker already committed as `sending` instead of returning an empty claim batch.
 
 Applied migrations are idempotent; rerunning the binary on an up-to-date database exits successfully. Do not edit an applied historical migration in place; add a new numbered forward migration. `backend/crates/omicx-runtime/build.rs` emits `cargo:rerun-if-changed` for the migrations directory so new/edited migration files trigger a rebuild of embedded migrations.
 

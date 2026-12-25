@@ -23,6 +23,7 @@ PostgreSQL 17 remains the source of truth. All Step 04 migrations are new forwar
 - `backend/migrations/0010_step04_channel_and_website_functions.sql`: channel lifecycle and website visitor security-definer functions.
 - `backend/migrations/0011_step04_conversation_functions.sql`: conversation claim/assign/return/transfer/status, reply, recovery, eligible handler, and transferable Team functions.
 - `backend/migrations/0012_step04_outbound_webhook_functions.sql`: outbound claim/state functions, lease reaping, ineligible queue sweep, WhatsApp webhook ingestion, delivery-status correlation, Delivery Unknown reconciliation, Routing Exceptions, and test-content purge.
+- `backend/migrations/0013_step04_outbound_claim_lock_message.sql`: forward-only concurrency fix for `outbound_claim_next`; locks the candidate conversation and message rows together so a stale READ COMMITTED candidate snapshot rechecks the updated message and skips an already-claimed row instead of returning an empty batch.
 
 ### Tables
 
@@ -112,6 +113,7 @@ A visitor token is 256 bits of URL-safe random data returned once; only its SHA-
 - Ambiguous network/timeout/5xx/malformed-success outcomes become Delivery Unknown. They are never resent automatically.
 - The assigned handler can explicitly Retry as a new attempt or choose Skip and Continue. Skip keeps the failed/Delivery Unknown message state and sets `queue_released_at` / `queue_release_reason = 'skip_and_continue'`; retry is disallowed after Skip. Every recovery decision is audited.
 - Worker configuration rejects `WHATSAPP_OUTBOUND_LEASE_SECONDS <= WHATSAPP_REQUEST_TIMEOUT_SECONDS` so another worker cannot reap and resend an in-flight request.
+- Outbound claiming locks the candidate conversation and message rows with `FOR UPDATE ... SKIP LOCKED`; if another worker commits a queued message as `sending` after the claim statement took its READ COMMITTED snapshot, the message-row EvalPlanQual recheck excludes that row and claiming continues to the next eligible conversation instead of consuming the batch limit on a stale row.
 - The simulated provider is development-only and never allowed under `APP_ENV=production`; production requires `WHATSAPP_PROVIDER_MODE=meta`, `WHATSAPP_APP_SECRET`, and `WHATSAPP_VERIFY_TOKEN`.
 
 ### 24-hour customer service window

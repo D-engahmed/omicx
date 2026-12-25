@@ -52,9 +52,9 @@ The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this re
 - Direct Meta webhook verification handshake, constant-time `X-Hub-Signature-256` validation over raw bodies, strict parsing, tenant resolution through stored connection configuration, durable dedupe before acknowledgement, status/error correlation, and terminal Routing Exceptions for unknown/unmatched/invalid/disconnected/suspended events.
 - WhatsApp activation with an authorized test recipient, single-use 10-minute hashed code shown once, signed test inbound creating a flagged Test Identity/Conversation, eligible handler reply through the normal outbound pipeline, and activation only on matching `delivered`/`read` status. Website Chat activation requires a real flagged test conversation answered and resolved.
 - Customer/Visitor identities, Conversations, Messages, assignment/claim/handoff/return/transfer rules, terminal `resolved` state, at most one non-resolved conversation per identity/connection, same-Client-Business Team transfers, and server-authoritative 24-hour WhatsApp customer service window derived from the original inbound timestamp.
-- ADR-0004 outbound reliability: persist intent first, FIFO per-conversation queue, one unresolved WhatsApp attempt, provider acceptance ≠ delivery, conservative `Delivery Unknown` for ambiguous outcomes, no automatic resend, explicit assigned-handler Retry as a new attempt or Skip and Continue with audited decisions, lease > request timeout, and development-only deterministic simulated provider.
+- ADR-0004 outbound reliability: persist intent first, FIFO per-conversation queue, one unresolved WhatsApp attempt, provider acceptance ≠ delivery, conservative `Delivery Unknown` for ambiguous outcomes, no automatic resend, explicit assigned-handler Retry as a new attempt or Skip and Continue with audited decisions, lease > request timeout, concurrent-worker claim recheck via message-row locking, and development-only deterministic simulated provider.
 - Operational English-only dashboard `/channels`, `/inbox`, `/inbox/:conversationId`, and `/routing-exceptions` pages with permission-aware actions, explicit confirmations for retry/resolve/disconnect, loading/empty/error states, and preserved OMICX brand/design tokens.
-- Forward-only migrations `0009`-`0012`, regenerated OpenAPI contract and TypeScript client, Step 04 end-to-end/unit/UI tests, audit/threat-model/gap-matrix docs, local channel setup and webhook simulation guide, and safe development env placeholders.
+- Forward-only migrations `0009`-`0013` (including the outbound-claim concurrency fix), regenerated OpenAPI contract and TypeScript client, Step 04 end-to-end/unit/UI tests, audit/threat-model/gap-matrix docs, local channel setup and webhook simulation guide, and safe development env placeholders.
 
 ### Brand and frontend guidelines
 
@@ -221,7 +221,7 @@ Test architecture, CI jobs, security workflow, and manual live integration expec
 ├── backend/
 │   ├── Cargo.toml / Cargo.lock
 │   ├── rust-toolchain.toml
-│   ├── migrations/{0001_foundation.sql,0002_identity_organizations.sql,0003_step02_security_remediation.sql,0004_step03_workspace_access.sql,0005_step03_hardening.sql,0006_step03_invitation_expiry.sql,0007_step02_outbox_claim_qualify.sql,0008_step03_client_business_timezone_fix.sql,0009_step04_channels_conversation_schema.sql,0010_step04_channel_and_website_functions.sql,0011_step04_conversation_functions.sql,0012_step04_outbound_webhook_functions.sql}
+│   ├── migrations/{0001_foundation.sql,0002_identity_organizations.sql,0003_step02_security_remediation.sql,0004_step03_workspace_access.sql,0005_step03_hardening.sql,0006_step03_invitation_expiry.sql,0007_step02_outbox_claim_qualify.sql,0008_step03_client_business_timezone_fix.sql,0009_step04_channels_conversation_schema.sql,0010_step04_channel_and_website_functions.sql,0011_step04_conversation_functions.sql,0012_step04_outbound_webhook_functions.sql,0013_step04_outbound_claim_lock_message.sql}
 │   ├── crates/omicx-runtime/
 │   └── apps/{api,migrate,worker}/
 ├── contracts/openapi/openapi.json

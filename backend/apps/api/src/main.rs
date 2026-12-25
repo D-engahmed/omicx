@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use omicx_api::auth::SecurityConfig;
+use omicx_api::channels::credentials::ChannelCredentialCipher;
 use omicx_api::email::{EmailSender, SmtpEmailSender};
 use omicx_api::identity::password::PasswordService;
 use omicx_api::outbox::OutboxCipher;
@@ -61,6 +62,9 @@ async fn run() -> Result<(), RuntimeError> {
         config.session_absolute_timeout_seconds,
     ));
     let outbox_cipher = Arc::new(OutboxCipher::from_config(&config.email_payload_key));
+    let channel_credential_cipher = Arc::new(ChannelCredentialCipher::from_config(
+        &config.channel_credential_key,
+    ));
 
     let state = AppState {
         database: pool.clone(),
@@ -69,6 +73,8 @@ async fn run() -> Result<(), RuntimeError> {
         security,
         email_sender,
         outbox_cipher,
+        channel_credential_cipher,
+        whatsapp_config: Arc::new(config.whatsapp.clone()),
         password_service,
     };
     let app = build_router(state, &config.cors_allowed_origins);

@@ -96,6 +96,8 @@ const availableToday = [
   'Member roles, suspension, and removal controls',
   'Scoped Invitations with resend and revoke',
   'Supervisor-to-Client-Business assignments',
+  'Website Chat and direct Meta WhatsApp Cloud API connections',
+  'Team-scoped inbox, replies, and WhatsApp delivery recovery',
 ];
 
 const previewNavigation: { label: string; icon: IconName; active?: boolean }[] = [
@@ -426,9 +428,9 @@ export function LandingPage() {
               </span>
               <h3 id="boundary-title">A clear current boundary</h3>
               <p>
-                OMICX is focused on identity and workspace access in this build. Inbox, messaging
-                channels, WhatsApp, production Website Chat connectivity, analytics, billing,
-                campaigns, automation, and AI tools are not implemented.
+                This build covers Website Chat, direct Meta WhatsApp Cloud API, and the operational
+                inbox. Instagram, Messenger, email, SMS, voice, BSPs, templates, campaigns,
+                analytics, billing, automation, and AI tools are not implemented.
               </p>
               <Link to="/docs" className="text-link">
                 See full scope and limitations

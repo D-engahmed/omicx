@@ -157,10 +157,10 @@ export function DocsPage() {
           <WaveBackdrop variant="light" className="docs-banner-waves" />
           <div className="docs-container docs-banner-inner">
             <p className="public-eyebrow">OMICX documentation</p>
-            <p className="docs-banner-title">Workspace, access, and API guides</p>
+            <p className="docs-banner-title">Channels, inbox, and API guides</p>
             <p className="docs-banner-copy">
-              Everything implemented in the OMICX organization workspace — from verified accounts to
-              Client Businesses, Teams, roles, Invitations, and Supervisor assignments.
+              Everything implemented in the OMICX workspace — from verified accounts and
+              organization access to Website Chat, WhatsApp, Inbox conversations, and API contracts.
             </p>
           </div>
         </section>

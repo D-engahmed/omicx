@@ -1,6 +1,8 @@
 pub mod audit;
 pub mod auth;
 pub mod authorization;
+pub mod channels;
+pub mod conversations;
 pub mod crypto;
 pub mod email;
 pub mod error;
@@ -17,13 +19,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use omicx_runtime::cache::Cache;
+use omicx_runtime::config::WhatsAppConfig;
 use omicx_runtime::database;
 use serde::Serialize;
 use sqlx::PgPool;
@@ -39,6 +42,7 @@ pub use error::{ApiError, ErrorBody, ErrorResponse};
 use crate::auth::SecurityConfig;
 use crate::auth::handlers as auth_handlers;
 use crate::auth::middleware as auth_middleware;
+use crate::channels::credentials::ChannelCredentialCipher;
 use crate::email::EmailSender;
 use crate::identity::password::PasswordService;
 use crate::outbox::OutboxCipher;
@@ -54,6 +58,8 @@ pub struct AppState {
     pub security: Arc<SecurityConfig>,
     pub email_sender: Arc<dyn EmailSender>,
     pub outbox_cipher: Arc<OutboxCipher>,
+    pub channel_credential_cipher: Arc<ChannelCredentialCipher>,
+    pub whatsapp_config: Arc<WhatsAppConfig>,
     pub password_service: PasswordService,
 }
 
@@ -85,7 +91,7 @@ pub struct ReadyResponse {
     info(
         title = "OMICX API",
         version = "0.1.0",
-        description = "OMICX API. Step 02 secured identity, authentication, server-managed sessions, password recovery, encrypted outbox, and BPO Organization bootstrap. Step 03 adds Organization Workspace and Access Management.",
+        description = "OMICX API. Step 02 secured identity, authentication, server-managed sessions, password recovery, encrypted outbox, and BPO Organization bootstrap. Step 03 adds Organization Workspace and Access Management. Step 04 adds Website Chat, WhatsApp Cloud API channel lifecycle, public widget delivery, conversation operations, durable outbound attempts, and Routing Exceptions.",
         license(name = "UNLICENSED")
     ),
     paths(
@@ -125,7 +131,37 @@ pub struct ReadyResponse {
         crate::workspace::invitations::resend_invitation,
         crate::workspace::invitations::revoke_invitation,
         crate::workspace::invitations::preview_invitation,
-        crate::workspace::invitations::accept_invitation
+        crate::workspace::invitations::accept_invitation,
+        crate::channels::handlers::list_channels,
+        crate::channels::handlers::create_channel,
+        crate::channels::handlers::get_channel,
+        crate::channels::handlers::update_channel,
+        crate::channels::handlers::configure_website_chat,
+        crate::channels::handlers::configure_whatsapp,
+        crate::channels::handlers::start_verification,
+        crate::channels::handlers::activate_website_chat,
+        crate::channels::handlers::suspend_channel,
+        crate::channels::handlers::resume_channel,
+        crate::channels::handlers::disconnect_channel,
+        crate::channels::handlers::channel_health,
+        crate::channels::webhook::verify_whatsapp_webhook,
+        crate::channels::webhook::receive_whatsapp_webhook,
+        crate::channels::handlers::public_widget_bootstrap,
+        crate::channels::handlers::public_widget_session,
+        crate::channels::handlers::public_widget_messages,
+        crate::channels::handlers::public_widget_send_message,
+        crate::conversations::handlers::list_conversations,
+        crate::conversations::handlers::get_conversation,
+        crate::conversations::handlers::list_conversation_messages,
+        crate::conversations::handlers::claim_conversation,
+        crate::conversations::handlers::assign_conversation,
+        crate::conversations::handlers::return_conversation_to_queue,
+        crate::conversations::handlers::transfer_conversation,
+        crate::conversations::handlers::set_conversation_status,
+        crate::conversations::handlers::send_conversation_reply,
+        crate::conversations::handlers::retry_outbound_message,
+        crate::conversations::handlers::skip_outbound_message,
+        crate::conversations::handlers::list_routing_exceptions
     ),
     components(schemas(
         LiveResponse,
@@ -170,7 +206,35 @@ pub struct ReadyResponse {
         crate::workspace::InvitationPreviewResponse,
         crate::workspace::AcceptInvitationRequest,
         crate::workspace::AcceptInvitationResponse,
-        crate::workspace::WorkspaceOverviewResponse
+        crate::workspace::WorkspaceOverviewResponse,
+        crate::channels::ActivationTestResponse,
+        crate::channels::ChannelHealthResponse,
+        crate::channels::ChannelConnectionResponse,
+        crate::channels::CreateChannelRequest,
+        crate::channels::UpdateChannelRequest,
+        crate::channels::ConfigureWebsiteChatRequest,
+        crate::channels::ConfigureWhatsAppRequest,
+        crate::channels::StartVerificationRequest,
+        crate::channels::StartVerificationResponse,
+        crate::channels::ChannelReasonRequest,
+        crate::channels::PublicWidgetBootstrapResponse,
+        crate::channels::PublicWidgetSessionRequest,
+        crate::channels::PublicWidgetSessionResponse,
+        crate::channels::PublicWidgetMessage,
+        crate::channels::PublicWidgetMessagesResponse,
+        crate::channels::PublicWidgetSendMessageRequest,
+        crate::channels::PublicWidgetSendMessageResponse,
+        crate::channels::WebhookAckResponse,
+        crate::conversations::ConversationResponse,
+        crate::conversations::MessageResponse,
+        crate::conversations::OutboundAttemptResponse,
+        crate::conversations::EligibleHandlerResponse,
+        crate::conversations::ConversationDetailResponse,
+        crate::conversations::AssignConversationRequest,
+        crate::conversations::TransferConversationRequest,
+        crate::conversations::SetConversationStatusRequest,
+        crate::conversations::SendReplyRequest,
+        crate::conversations::RoutingExceptionResponse
     ))
 )]
 pub struct ApiDoc;
@@ -367,6 +431,8 @@ fn build_cors(origins: &[String]) -> CorsLayer {
             header::CONTENT_TYPE,
             HeaderName::from_static(REQUEST_ID_HEADER),
             HeaderName::from_static(CORRELATION_ID_HEADER),
+            HeaderName::from_static("x-omicx-host-origin"),
+            HeaderName::from_static("x-omicx-visitor-token"),
         ]))
         .expose_headers(ExposeHeaders::list([
             HeaderName::from_static(REQUEST_ID_HEADER),
@@ -414,6 +480,27 @@ pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router 
         .route(
             "/api/v1/invitations/accept",
             post(crate::workspace::invitations::accept_invitation),
+        )
+        .route(
+            "/api/v1/public/website-chat/{public_id}/bootstrap",
+            get(crate::channels::handlers::public_widget_bootstrap),
+        )
+        .route(
+            "/api/v1/public/website-chat/{public_id}/session",
+            post(crate::channels::handlers::public_widget_session)
+                .layer(DefaultBodyLimit::max(8 * 1024)),
+        )
+        .route(
+            "/api/v1/public/website-chat/{public_id}/messages",
+            get(crate::channels::handlers::public_widget_messages)
+                .post(crate::channels::handlers::public_widget_send_message)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/v1/webhooks/whatsapp",
+            get(crate::channels::webhook::verify_whatsapp_webhook)
+                .post(crate::channels::webhook::receive_whatsapp_webhook)
+                .layer(DefaultBodyLimit::max(256 * 1024)),
         );
 
     let protected_api = Router::new()
@@ -495,6 +582,93 @@ pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router 
         .route(
             "/api/v1/supervisor-assignments/{membership_id}/{client_business_id}",
             delete(crate::workspace::supervisor_assignments::remove_supervisor_client_business),
+        )
+        .route(
+            "/api/v1/channels",
+            get(crate::channels::handlers::list_channels)
+                .post(crate::channels::handlers::create_channel),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}",
+            get(crate::channels::handlers::get_channel)
+                .patch(crate::channels::handlers::update_channel),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/website-chat",
+            put(crate::channels::handlers::configure_website_chat),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/whatsapp",
+            put(crate::channels::handlers::configure_whatsapp),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/verification",
+            post(crate::channels::handlers::start_verification),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/activate",
+            post(crate::channels::handlers::activate_website_chat),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/suspend",
+            post(crate::channels::handlers::suspend_channel),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/resume",
+            post(crate::channels::handlers::resume_channel),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/disconnect",
+            post(crate::channels::handlers::disconnect_channel),
+        )
+        .route(
+            "/api/v1/channels/{channel_id}/health",
+            get(crate::channels::handlers::channel_health),
+        )
+        .route(
+            "/api/v1/conversations",
+            get(crate::conversations::handlers::list_conversations),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}",
+            get(crate::conversations::handlers::get_conversation),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/messages",
+            get(crate::conversations::handlers::list_conversation_messages)
+                .post(crate::conversations::handlers::send_conversation_reply),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/messages/{message_id}/retry",
+            post(crate::conversations::handlers::retry_outbound_message),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/messages/{message_id}/skip",
+            post(crate::conversations::handlers::skip_outbound_message),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/claim",
+            post(crate::conversations::handlers::claim_conversation),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/assign",
+            post(crate::conversations::handlers::assign_conversation),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/return-to-queue",
+            post(crate::conversations::handlers::return_conversation_to_queue),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/transfer",
+            post(crate::conversations::handlers::transfer_conversation),
+        )
+        .route(
+            "/api/v1/conversations/{conversation_id}/status",
+            patch(crate::conversations::handlers::set_conversation_status),
+        )
+        .route(
+            "/api/v1/routing-exceptions",
+            get(crate::conversations::handlers::list_routing_exceptions),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

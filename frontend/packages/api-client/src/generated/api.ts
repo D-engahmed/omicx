@@ -30,6 +30,10 @@ export enum Permission {
   ManageInvitations = "manage_invitations",
   ManageSupervisorAssignments = "manage_supervisor_assignments",
   AcceptInvitation = "accept_invitation",
+  ViewChannels = "view_channels",
+  ManageChannels = "manage_channels",
+  ViewInbox = "view_inbox",
+  ViewRoutingExceptions = "view_routing_exceptions",
 }
 
 export enum MembershipState {
@@ -73,6 +77,24 @@ export interface AccountSummary {
   id: string;
 }
 
+export interface ActivationTestResponse {
+  channel_type: string;
+  code_received_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  expires_at: string;
+  failure_code?: string | null;
+  /** @format uuid */
+  id: string;
+  status: string;
+  test_recipient_phone?: string | null;
+}
+
+export interface AssignConversationRequest {
+  /** @format uuid */
+  membership_id: string;
+}
+
 export interface AssignSupervisorRequest {
   /** @format uuid */
   client_business_id: string;
@@ -85,6 +107,53 @@ export interface AssignTeamMembershipRequest {
   membership_id: string;
 }
 
+export interface ChannelConnectionResponse {
+  activated_at?: string | null;
+  allowed_origins: string[];
+  channel_type: string;
+  /** @format uuid */
+  client_business_id: string;
+  created_at: string;
+  /** @format uuid */
+  default_team_id: string;
+  disconnected_at?: string | null;
+  display_name: string;
+  has_credentials: boolean;
+  health_issues: string[];
+  health_state: string;
+  /** @format uuid */
+  id: string;
+  latest_activation_test?: ActivationTestResponse | null;
+  lifecycle_state: string;
+  /** @format uuid */
+  organization_id: string;
+  /** @format uuid */
+  public_id?: string | null;
+  suspended_at?: string | null;
+  updated_at: string;
+  whatsapp_phone_number_id?: string | null;
+  whatsapp_waba_id?: string | null;
+  widget_display_name?: string | null;
+  widget_logo_url?: string | null;
+  widget_primary_color?: string | null;
+  widget_welcome_message?: string | null;
+}
+
+export interface ChannelHealthResponse {
+  /** @format uuid */
+  channel_id: string;
+  channel_type: string;
+  checked_at: string;
+  has_credentials: boolean;
+  health_state: string;
+  issues: string[];
+  lifecycle_state: string;
+}
+
+export interface ChannelReasonRequest {
+  reason_code: string;
+}
+
 export interface ClientBusinessResponse {
   created_at: string;
   /** @format uuid */
@@ -95,6 +164,72 @@ export interface ClientBusinessResponse {
   organization_id: string;
   timezone: string;
   updated_at: string;
+}
+
+export interface ConfigureWebsiteChatRequest {
+  allowed_origins: string[];
+  logo_url?: string | null;
+  primary_color: string;
+  welcome_message: string;
+  widget_display_name: string;
+}
+
+export interface ConfigureWhatsAppRequest {
+  access_token: string;
+  phone_number_id: string;
+  waba_id: string;
+}
+
+export interface ConversationDetailResponse {
+  attempts: OutboundAttemptResponse[];
+  conversation: ConversationResponse;
+  eligible_handlers: EligibleHandlerResponse[];
+  messages: MessageResponse[];
+  transferable_teams: TransferableTeamResponse[];
+}
+
+export interface ConversationResponse {
+  /** @format uuid */
+  assigned_membership_id?: string | null;
+  assigned_to_email?: string | null;
+  /** @format uuid */
+  channel_connection_id: string;
+  channel_display_name: string;
+  channel_lifecycle_state: string;
+  channel_type: string;
+  /** @format uuid */
+  client_business_id: string;
+  created_at: string;
+  /** @format uuid */
+  id: string;
+  is_activation_test: boolean;
+  last_inbound_at?: string | null;
+  last_message_at?: string | null;
+  last_message_body?: string | null;
+  last_message_direction?: string | null;
+  /** @format uuid */
+  organization_id: string;
+  participant_detail?: string | null;
+  participant_type: string;
+  resolved_at?: string | null;
+  status: string;
+  /** @format uuid */
+  team_id: string;
+  team_name: string;
+  updated_at: string;
+  /** @format int64 */
+  version: number;
+  whatsapp_reply_window_expires_at?: string | null;
+  whatsapp_window_open: boolean;
+}
+
+export interface CreateChannelRequest {
+  channel_type: string;
+  /** @format uuid */
+  client_business_id: string;
+  /** @format uuid */
+  default_team_id: string;
+  display_name: string;
 }
 
 export interface CreateClientBusinessRequest {
@@ -115,6 +250,13 @@ export interface CreateOrganizationRequest {
 
 export interface CreateTeamRequest {
   name: string;
+}
+
+export interface EligibleHandlerResponse {
+  email: string;
+  /** @format uuid */
+  membership_id: string;
+  role: string;
 }
 
 export interface ErrorBody {
@@ -195,6 +337,35 @@ export interface MembershipSummary {
   state: MembershipState;
 }
 
+export interface MessageResponse {
+  accepted_at?: string | null;
+  /** @format int32 */
+  attempt_count: number;
+  author_email?: string | null;
+  author_type: string;
+  body: string;
+  can_retry: boolean;
+  can_skip: boolean;
+  /** @format uuid */
+  conversation_id: string;
+  created_at: string;
+  delivered_at?: string | null;
+  delivery_status?: string | null;
+  delivery_unknown_at?: string | null;
+  direction: string;
+  failed_at?: string | null;
+  /** @format uuid */
+  id: string;
+  last_error_code?: string | null;
+  provider_message_id?: string | null;
+  queue_release_reason?: string | null;
+  queue_released_at?: string | null;
+  queued_at?: string | null;
+  read_at?: string | null;
+  sent_at?: string | null;
+  updated_at: string;
+}
+
 export interface OrganizationBootstrapResponse {
   membership: MembershipSummary;
   organization: OrganizationSummary;
@@ -206,6 +377,22 @@ export interface OrganizationSummary {
   name: string;
 }
 
+export interface OutboundAttemptResponse {
+  /** @format int32 */
+  attempt_no: number;
+  error_code?: string | null;
+  finished_at?: string | null;
+  /** @format uuid */
+  id: string;
+  /** @format uuid */
+  message_id: string;
+  provider_accepted_at?: string | null;
+  provider_message_id?: string | null;
+  started_at: string;
+  state: string;
+  updated_at: string;
+}
+
 export interface PatchMembershipRequest {
   role?: MembershipRole | null;
   state?: MembershipState | null;
@@ -213,6 +400,64 @@ export interface PatchMembershipRequest {
 
 export interface PreviewInvitationRequest {
   token: string;
+}
+
+export interface PublicWidgetBootstrapResponse {
+  allowed_origins: string[];
+  display_name?: string | null;
+  lifecycle_state: string;
+  logo_url?: string | null;
+  primary_color?: string | null;
+  /** @format uuid */
+  public_id: string;
+  reason?: string | null;
+  status: string;
+  welcome_message?: string | null;
+}
+
+export interface PublicWidgetMessage {
+  author_type: string;
+  body: string;
+  created_at: string;
+  delivery_status?: string | null;
+  direction: string;
+  /** @format uuid */
+  id: string;
+}
+
+export interface PublicWidgetMessagesResponse {
+  /** @format uuid */
+  conversation_id?: string | null;
+  conversation_status?: string | null;
+  is_activation_test: boolean;
+  messages: PublicWidgetMessage[];
+}
+
+export interface PublicWidgetSendMessageRequest {
+  body: string;
+}
+
+export interface PublicWidgetSendMessageResponse {
+  /** @format uuid */
+  conversation_id: string;
+  conversation_status: string;
+  is_activation_test: boolean;
+  message: PublicWidgetMessage;
+}
+
+export interface PublicWidgetSessionRequest {
+  visitor_token?: string | null;
+}
+
+export interface PublicWidgetSessionResponse {
+  /** @format uuid */
+  conversation_id?: string | null;
+  conversation_status?: string | null;
+  created: boolean;
+  expires_at: string;
+  is_activation_test: boolean;
+  is_test: boolean;
+  visitor_token?: string | null;
 }
 
 export interface ReadinessChecks {
@@ -237,6 +482,45 @@ export interface ResendVerificationRequest {
 export interface ResetPasswordRequest {
   new_password: string;
   token: string;
+}
+
+export interface RoutingExceptionResponse {
+  /** @format uuid */
+  channel_connection_id?: string | null;
+  /** @format uuid */
+  client_business_id?: string | null;
+  created_at: string;
+  diagnostic: string;
+  /** @format uuid */
+  event_id?: string | null;
+  /** @format uuid */
+  id: string;
+  /** @format uuid */
+  organization_id?: string | null;
+  payload_purge_after: string;
+  reason_code: string;
+}
+
+export interface SendReplyRequest {
+  body: string;
+}
+
+export interface SetConversationStatusRequest {
+  status: string;
+}
+
+export interface StartVerificationRequest {
+  test_recipient_phone?: string | null;
+}
+
+export interface StartVerificationResponse {
+  activation_code?: string | null;
+  /** @format uuid */
+  activation_test_id: string;
+  channel_type: string;
+  expires_at: string;
+  lifecycle_state: string;
+  test_recipient_phone?: string | null;
 }
 
 export interface StatusResponse {
@@ -285,6 +569,23 @@ export interface TeamResponse {
   updated_at: string;
 }
 
+export interface TransferConversationRequest {
+  /** @format uuid */
+  team_id: string;
+}
+
+export interface TransferableTeamResponse {
+  /** @format uuid */
+  id: string;
+  name: string;
+}
+
+export interface UpdateChannelRequest {
+  /** @format uuid */
+  default_team_id: string;
+  display_name: string;
+}
+
 export interface UpdateClientBusinessRequest {
   name?: string | null;
   timezone?: string | null;
@@ -304,6 +605,25 @@ export interface UpdateTeamRequest {
 
 export interface VerifyEmailRequest {
   token: string;
+}
+
+export interface WebhookAckResponse {
+  /**
+   * @format int32
+   * @min 0
+   */
+  duplicates: number;
+  /**
+   * @format int32
+   * @min 0
+   */
+  processed: number;
+  /**
+   * @format int32
+   * @min 0
+   */
+  routing_exceptions: number;
+  status: string;
 }
 
 export interface WorkspaceOverviewResponse {
@@ -345,6 +665,54 @@ export type VerifyEmailData = StatusResponse;
 
 export type VerifyEmailError = ErrorResponse;
 
+export type ListChannelsData = ChannelConnectionResponse[];
+
+export type ListChannelsError = ErrorResponse;
+
+export type CreateChannelData = ChannelConnectionResponse;
+
+export type CreateChannelError = ErrorResponse;
+
+export type GetChannelData = ChannelConnectionResponse;
+
+export type GetChannelError = ErrorResponse;
+
+export type UpdateChannelData = ChannelConnectionResponse;
+
+export type UpdateChannelError = ErrorResponse;
+
+export type ActivateWebsiteChatData = ChannelConnectionResponse;
+
+export type ActivateWebsiteChatError = ErrorResponse;
+
+export type DisconnectChannelData = ChannelConnectionResponse;
+
+export type DisconnectChannelError = ErrorResponse;
+
+export type ChannelHealthData = ChannelHealthResponse;
+
+export type ChannelHealthError = ErrorResponse;
+
+export type ResumeChannelData = ChannelConnectionResponse;
+
+export type ResumeChannelError = ErrorResponse;
+
+export type SuspendChannelData = ChannelConnectionResponse;
+
+export type SuspendChannelError = ErrorResponse;
+
+export type StartVerificationData = StartVerificationResponse;
+
+export type StartVerificationError = ErrorResponse;
+
+export type ConfigureWebsiteChatData = ChannelConnectionResponse;
+
+export type ConfigureWebsiteChatError = ErrorResponse;
+
+export type ConfigureWhatsappData = ChannelConnectionResponse;
+
+export type ConfigureWhatsappError = ErrorResponse;
+
 export type ListClientBusinessesData = ClientBusinessResponse[];
 
 export type ListClientBusinessesError = ErrorResponse;
@@ -368,6 +736,50 @@ export type ListTeamsError = ErrorResponse;
 export type CreateTeamData = TeamResponse;
 
 export type CreateTeamError = ErrorResponse;
+
+export type ListConversationsData = ConversationResponse[];
+
+export type ListConversationsError = ErrorResponse;
+
+export type GetConversationData = ConversationDetailResponse;
+
+export type GetConversationError = ErrorResponse;
+
+export type AssignConversationData = ConversationResponse;
+
+export type AssignConversationError = ErrorResponse;
+
+export type ClaimConversationData = ConversationResponse;
+
+export type ClaimConversationError = ErrorResponse;
+
+export type ListConversationMessagesData = MessageResponse[];
+
+export type ListConversationMessagesError = ErrorResponse;
+
+export type SendConversationReplyData = MessageResponse;
+
+export type SendConversationReplyError = ErrorResponse;
+
+export type RetryOutboundMessageData = MessageResponse;
+
+export type RetryOutboundMessageError = ErrorResponse;
+
+export type SkipOutboundMessageData = MessageResponse;
+
+export type SkipOutboundMessageError = ErrorResponse;
+
+export type ReturnConversationToQueueData = ConversationResponse;
+
+export type ReturnConversationToQueueError = ErrorResponse;
+
+export type SetConversationStatusData = ConversationResponse;
+
+export type SetConversationStatusError = ErrorResponse;
+
+export type TransferConversationData = ConversationResponse;
+
+export type TransferConversationError = ErrorResponse;
 
 export type ListInvitationsData = InvitationResponse[];
 
@@ -421,6 +833,26 @@ export type CreateOrganizationData = OrganizationBootstrapResponse;
 
 export type CreateOrganizationError = ErrorResponse;
 
+export type PublicWidgetBootstrapData = PublicWidgetBootstrapResponse;
+
+export type PublicWidgetBootstrapError = ErrorResponse;
+
+export type PublicWidgetMessagesData = PublicWidgetMessagesResponse;
+
+export type PublicWidgetMessagesError = ErrorResponse;
+
+export type PublicWidgetSendMessageData = PublicWidgetSendMessageResponse;
+
+export type PublicWidgetSendMessageError = ErrorResponse;
+
+export type PublicWidgetSessionData = PublicWidgetSessionResponse;
+
+export type PublicWidgetSessionError = ErrorResponse;
+
+export type ListRoutingExceptionsData = RoutingExceptionResponse[];
+
+export type ListRoutingExceptionsError = ErrorResponse;
+
 export type ListSupervisorAssignmentsData = SupervisorAssignmentResponse[];
 
 export type ListSupervisorAssignmentsError = ErrorResponse;
@@ -456,6 +888,14 @@ export type ListTeamMembershipsError = ErrorResponse;
 export type AssignTeamMembershipData = TeamMembershipResponse;
 
 export type AssignTeamMembershipError = ErrorResponse;
+
+export type VerifyWhatsappWebhookData = any;
+
+export type VerifyWhatsappWebhookError = ErrorResponse;
+
+export type ReceiveWhatsappWebhookData = WebhookAckResponse;
+
+export type ReceiveWhatsappWebhookError = ErrorResponse;
 
 export type HealthLiveData = LiveResponse;
 
@@ -560,6 +1000,246 @@ export namespace Api {
     export type RequestBody = VerifyEmailRequest;
     export type RequestHeaders = {};
     export type ResponseBody = VerifyEmailData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name ListChannels
+   * @request GET:/api/v1/channels
+   * @secure
+   */
+  export namespace ListChannels {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ListChannelsData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name CreateChannel
+   * @request POST:/api/v1/channels
+   * @secure
+   */
+  export namespace CreateChannel {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = CreateChannelRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = CreateChannelData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name GetChannel
+   * @request GET:/api/v1/channels/{channel_id}
+   * @secure
+   */
+  export namespace GetChannel {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = GetChannelData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name UpdateChannel
+   * @request PATCH:/api/v1/channels/{channel_id}
+   * @secure
+   */
+  export namespace UpdateChannel {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = UpdateChannelRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = UpdateChannelData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name ActivateWebsiteChat
+   * @request POST:/api/v1/channels/{channel_id}/activate
+   * @secure
+   */
+  export namespace ActivateWebsiteChat {
+    export type RequestParams = {
+      /**
+       * Website Chat Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ActivateWebsiteChatData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name DisconnectChannel
+   * @request POST:/api/v1/channels/{channel_id}/disconnect
+   * @secure
+   */
+  export namespace DisconnectChannel {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = ChannelReasonRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = DisconnectChannelData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name ChannelHealth
+   * @request GET:/api/v1/channels/{channel_id}/health
+   * @secure
+   */
+  export namespace ChannelHealth {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ChannelHealthData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name ResumeChannel
+   * @request POST:/api/v1/channels/{channel_id}/resume
+   * @secure
+   */
+  export namespace ResumeChannel {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ResumeChannelData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name SuspendChannel
+   * @request POST:/api/v1/channels/{channel_id}/suspend
+   * @secure
+   */
+  export namespace SuspendChannel {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = ChannelReasonRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = SuspendChannelData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name StartVerification
+   * @request POST:/api/v1/channels/{channel_id}/verification
+   * @secure
+   */
+  export namespace StartVerification {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = StartVerificationRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = StartVerificationData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name ConfigureWebsiteChat
+   * @request PUT:/api/v1/channels/{channel_id}/website-chat
+   * @secure
+   */
+  export namespace ConfigureWebsiteChat {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = ConfigureWebsiteChatRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = ConfigureWebsiteChatData;
+  }
+
+  /**
+   * No description
+   * @tags channels
+   * @name ConfigureWhatsapp
+   * @request PUT:/api/v1/channels/{channel_id}/whatsapp
+   * @secure
+   */
+  export namespace ConfigureWhatsapp {
+    export type RequestParams = {
+      /**
+       * Channel Connection identifier
+       * @format uuid
+       */
+      channelId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = ConfigureWhatsAppRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = ConfigureWhatsappData;
   }
 
   /**
@@ -674,6 +1354,268 @@ export namespace Api {
     export type RequestBody = CreateTeamRequest;
     export type RequestHeaders = {};
     export type ResponseBody = CreateTeamData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name ListConversations
+   * @request GET:/api/v1/conversations
+   * @secure
+   */
+  export namespace ListConversations {
+    export type RequestParams = {};
+    export type RequestQuery = {
+      /** Filter by open, pending, or resolved */
+      status?: string;
+      /** Filter by whatsapp or website_chat */
+      channel_type?: string;
+      /**
+       * Filter by Channel Connection
+       * @format uuid
+       */
+      channel_connection_id?: string;
+      /**
+       * Filter by Team
+       * @format uuid
+       */
+      team_id?: string;
+      /**
+       * Filter by Client Business
+       * @format uuid
+       */
+      client_business_id?: string;
+      /** Filter by assigned, unassigned, or mine */
+      assignment?: string;
+      /**
+       * Maximum results (1-200, default 100)
+       * @format int64
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ListConversationsData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name GetConversation
+   * @request GET:/api/v1/conversations/{conversation_id}
+   * @secure
+   */
+  export namespace GetConversation {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = GetConversationData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name AssignConversation
+   * @request POST:/api/v1/conversations/{conversation_id}/assign
+   * @secure
+   */
+  export namespace AssignConversation {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = AssignConversationRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = AssignConversationData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name ClaimConversation
+   * @request POST:/api/v1/conversations/{conversation_id}/claim
+   * @secure
+   */
+  export namespace ClaimConversation {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ClaimConversationData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name ListConversationMessages
+   * @request GET:/api/v1/conversations/{conversation_id}/messages
+   * @secure
+   */
+  export namespace ListConversationMessages {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ListConversationMessagesData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name SendConversationReply
+   * @request POST:/api/v1/conversations/{conversation_id}/messages
+   * @secure
+   */
+  export namespace SendConversationReply {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = SendReplyRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = SendConversationReplyData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name RetryOutboundMessage
+   * @request POST:/api/v1/conversations/{conversation_id}/messages/{message_id}/retry
+   * @secure
+   */
+  export namespace RetryOutboundMessage {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+      /**
+       * Failed or Delivery Unknown outbound message identifier
+       * @format uuid
+       */
+      messageId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = RetryOutboundMessageData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name SkipOutboundMessage
+   * @request POST:/api/v1/conversations/{conversation_id}/messages/{message_id}/skip
+   * @secure
+   */
+  export namespace SkipOutboundMessage {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+      /**
+       * Failed or Delivery Unknown outbound message identifier
+       * @format uuid
+       */
+      messageId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = SkipOutboundMessageData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name ReturnConversationToQueue
+   * @request POST:/api/v1/conversations/{conversation_id}/return-to-queue
+   * @secure
+   */
+  export namespace ReturnConversationToQueue {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ReturnConversationToQueueData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name SetConversationStatus
+   * @request PATCH:/api/v1/conversations/{conversation_id}/status
+   * @secure
+   */
+  export namespace SetConversationStatus {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = SetConversationStatusRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = SetConversationStatusData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name TransferConversation
+   * @request POST:/api/v1/conversations/{conversation_id}/transfer
+   * @secure
+   */
+  export namespace TransferConversation {
+    export type RequestParams = {
+      /**
+       * Conversation identifier
+       * @format uuid
+       */
+      conversationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = TransferConversationRequest;
+    export type RequestHeaders = {};
+    export type ResponseBody = TransferConversationData;
   }
 
   /**
@@ -908,6 +1850,129 @@ export namespace Api {
 
   /**
    * No description
+   * @tags public-website-chat
+   * @name PublicWidgetBootstrap
+   * @request GET:/api/v1/public/website-chat/{public_id}/bootstrap
+   */
+  export namespace PublicWidgetBootstrap {
+    export type RequestParams = {
+      /**
+       * Public Website Chat connection identifier
+       * @format uuid
+       */
+      publicId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {
+      /** Top-level host page origin */
+      "X-OMICX-Host-Origin": string;
+    };
+    export type ResponseBody = PublicWidgetBootstrapData;
+  }
+
+  /**
+   * No description
+   * @tags public-website-chat
+   * @name PublicWidgetMessages
+   * @request GET:/api/v1/public/website-chat/{public_id}/messages
+   */
+  export namespace PublicWidgetMessages {
+    export type RequestParams = {
+      /**
+       * Public Website Chat connection identifier
+       * @format uuid
+       */
+      publicId: string;
+    };
+    export type RequestQuery = {
+      /**
+       * Return messages after this message cursor
+       * @format uuid
+       */
+      after_message_id?: string;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {
+      /** Top-level host page origin */
+      "X-OMICX-Host-Origin": string;
+      /** Opaque Visitor Token */
+      "X-OMICX-Visitor-Token": string;
+    };
+    export type ResponseBody = PublicWidgetMessagesData;
+  }
+
+  /**
+   * No description
+   * @tags public-website-chat
+   * @name PublicWidgetSendMessage
+   * @request POST:/api/v1/public/website-chat/{public_id}/messages
+   */
+  export namespace PublicWidgetSendMessage {
+    export type RequestParams = {
+      /**
+       * Public Website Chat connection identifier
+       * @format uuid
+       */
+      publicId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = PublicWidgetSendMessageRequest;
+    export type RequestHeaders = {
+      /** Top-level host page origin */
+      "X-OMICX-Host-Origin": string;
+      /** Opaque Visitor Token */
+      "X-OMICX-Visitor-Token": string;
+    };
+    export type ResponseBody = PublicWidgetSendMessageData;
+  }
+
+  /**
+   * No description
+   * @tags public-website-chat
+   * @name PublicWidgetSession
+   * @request POST:/api/v1/public/website-chat/{public_id}/session
+   */
+  export namespace PublicWidgetSession {
+    export type RequestParams = {
+      /**
+       * Public Website Chat connection identifier
+       * @format uuid
+       */
+      publicId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = PublicWidgetSessionRequest;
+    export type RequestHeaders = {
+      /** Top-level host page origin */
+      "X-OMICX-Host-Origin": string;
+    };
+    export type ResponseBody = PublicWidgetSessionData;
+  }
+
+  /**
+   * No description
+   * @tags conversations
+   * @name ListRoutingExceptions
+   * @request GET:/api/v1/routing-exceptions
+   * @secure
+   */
+  export namespace ListRoutingExceptions {
+    export type RequestParams = {};
+    export type RequestQuery = {
+      /**
+       * Maximum results (1-200, default 100)
+       * @format int64
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ListRoutingExceptionsData;
+  }
+
+  /**
+   * No description
    * @tags workspace
    * @name ListSupervisorAssignments
    * @request GET:/api/v1/supervisor-assignments
@@ -1097,6 +2162,37 @@ export namespace Api {
     export type RequestBody = AssignTeamMembershipRequest;
     export type RequestHeaders = {};
     export type ResponseBody = AssignTeamMembershipData;
+  }
+
+  /**
+   * @description Meta WhatsApp Cloud API webhook verification handshake (hub.mode, hub.verify_token, hub.challenge).
+   * @tags webhooks
+   * @name VerifyWhatsappWebhook
+   * @request GET:/api/v1/webhooks/whatsapp
+   */
+  export namespace VerifyWhatsappWebhook {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = VerifyWhatsappWebhookData;
+  }
+
+  /**
+   * @description Receives signed Meta WhatsApp Cloud API webhook events. Signature verification uses X-Hub-Signature-256 over the raw request body; events are durably persisted before acknowledgement.
+   * @tags webhooks
+   * @name ReceiveWhatsappWebhook
+   * @request POST:/api/v1/webhooks/whatsapp
+   */
+  export namespace ReceiveWhatsappWebhook {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = string;
+    export type RequestHeaders = {
+      /** Meta HMAC-SHA256 signature */
+      "X-Hub-Signature-256": string;
+    };
+    export type ResponseBody = ReceiveWhatsappWebhookData;
   }
 }
 

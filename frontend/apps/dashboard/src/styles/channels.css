@@ -1,0 +1,345 @@
+.button-danger {
+  border-color: var(--color-danger-line);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  background: #fde8e6;
+  color: var(--color-danger);
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.channel-list,
+.inbox-list,
+.exception-list {
+  display: grid;
+  gap: 1rem;
+}
+
+.channel-card {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.channel-card-head,
+.inbox-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.channel-card-head h2,
+.inbox-item-head h2,
+.conversation-page h2 {
+  margin: 0.15rem 0 0;
+  color: var(--color-navy-800);
+  font-size: 1.08rem;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.channel-card-head .muted,
+.inbox-item-head .muted {
+  margin: 0.25rem 0 0;
+}
+
+.channel-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.value-pill[data-state="active"],
+.value-pill[data-state="open"],
+.value-pill[data-state="sent"],
+.value-pill[data-state="delivered"],
+.value-pill[data-state="read"],
+.value-pill[data-state="resolved"] {
+  border-color: var(--color-success-line);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.value-pill[data-state="pending_verification"],
+.value-pill[data-state="pending"],
+.value-pill[data-state="sending"],
+.value-pill[data-state="accepted"] {
+  border-color: var(--color-warning-line);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.value-pill[data-state="suspended"],
+.value-pill[data-state="disconnected"],
+.value-pill[data-state="failed"],
+.value-pill[data-state="delivery_unknown"] {
+  border-color: var(--color-danger-line);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.value-pill[data-health="healthy"] {
+  border-color: var(--color-success-line);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.value-pill[data-health="degraded"],
+.value-pill[data-health="unhealthy"] {
+  border-color: var(--color-warning-line);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.channel-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.channel-meta > div {
+  min-width: 0;
+  padding: 0.62rem 0.72rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.65rem;
+  background: var(--color-surface-soft);
+}
+
+.channel-meta dt {
+  color: var(--color-muted);
+  font-size: 0.69rem;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.channel-meta dd {
+  margin: 0.2rem 0 0;
+  color: var(--color-ink-soft);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.channel-issues {
+  margin: 0;
+  padding: 0.65rem 0.85rem 0.65rem 1.9rem;
+  border: 1px solid var(--color-warning-line);
+  border-radius: 0.65rem;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  font-size: 0.82rem;
+}
+
+.channel-test-status {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8rem;
+}
+
+.channel-actions {
+  display: grid;
+  gap: 1rem;
+  padding-block-start: 0.9rem;
+  border-top: 1px solid var(--color-line);
+}
+
+.channel-actions h3 {
+  margin: 0 0 0.6rem;
+  color: var(--color-navy-800);
+  font-size: 0.92rem;
+}
+
+.channel-verify,
+.channel-lifecycle {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.channel-verify p,
+.channel-lifecycle p {
+  margin: 0;
+}
+
+.inbox-item,
+.exception-item {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.inbox-item h2 a {
+  color: var(--color-blue-700);
+  text-decoration: none;
+}
+
+.inbox-item h2 a:hover {
+  text-decoration: underline;
+}
+
+.inbox-preview {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.6rem;
+  background: var(--color-surface-soft);
+  color: var(--color-ink-soft);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conversation-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.conversation-page .workspace-page-header {
+  margin-block-end: 0;
+}
+
+.conversation-summary,
+.conversation-messages,
+.conversation-composer,
+.conversation-attempts {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.conversation-controls {
+  display: grid;
+  gap: 0.65rem;
+  padding-block-start: 0.75rem;
+  border-top: 1px solid var(--color-line);
+}
+
+.inline-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.55rem;
+}
+
+.inline-field label {
+  width: 100%;
+  color: var(--color-ink-soft);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.inline-field select {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+
+.message-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.message-item {
+  display: grid;
+  gap: 0.4rem;
+  max-width: min(100%, 46rem);
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.8rem;
+  background: var(--color-surface-soft);
+}
+
+.message-outbound {
+  margin-inline-start: auto;
+  border-color: var(--color-blue-200);
+  background: var(--color-blue-50);
+}
+
+.message-meta,
+.message-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-muted);
+  font-size: 0.74rem;
+}
+
+.message-meta strong {
+  color: var(--color-navy-800);
+  font-size: 0.78rem;
+}
+
+.message-body {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.message-warning {
+  width: 100%;
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 0.78rem;
+  font-weight: 550;
+}
+
+.workspace-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.workspace-table th,
+.workspace-table td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--color-line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+@media (max-width: 900px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .channel-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inline-field select,
+  .inline-field .button {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}

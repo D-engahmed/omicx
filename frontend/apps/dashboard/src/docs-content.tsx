@@ -27,7 +27,7 @@ export const DOC_SECTIONS: DocSection[] = [
     blocks: [
       {
         type: 'p',
-        text: 'OMICX is a multi-tenant workspace for BPO organizations. The current implementation covers verified identity, server-managed sessions, a BPO Organization, Client Businesses, Teams, Organization Memberships, Invitations, and Supervisor assignments.',
+        text: 'OMICX is a multi-tenant workspace for BPO organizations. The current implementation covers verified identity, server-managed sessions, a BPO Organization, Client Businesses, Teams, Organization Memberships, Invitations, Supervisor assignments, Website Chat, direct Meta WhatsApp Cloud API connections, and team-scoped conversations.',
       },
       {
         type: 'p',
@@ -47,12 +47,14 @@ export const DOC_SECTIONS: DocSection[] = [
           'Manage Organization Members, role changes, and active, suspended, or removed states.',
           'Invite Administrators, Supervisors, and Support Agents with role-specific scope.',
           'Assign active Supervisors to active Client Businesses.',
+          'Configure Website Chat and direct Meta WhatsApp Cloud API Channel Connections for each Client Business.',
+          'Operate team-scoped conversations, agent replies, WhatsApp delivery recovery, and terminal Routing Exceptions.',
         ],
       },
       {
         type: 'callout',
         tone: 'info',
-        text: 'OMICX is currently focused on organization structure and access management. Messaging, inbox, and production Website Chat connectivity are not implemented.',
+        text: 'V1.0 deliberately focuses on Website Chat and direct Meta WhatsApp Cloud API messaging. Templates, campaigns, automation, billing, and additional channels remain outside this build.',
       },
       {
         type: 'actions',
@@ -501,6 +503,128 @@ export const DOC_SECTIONS: DocSection[] = [
     ],
   },
   {
+    id: 'channels',
+    title: 'Channel Connections',
+    summary: 'Website Chat and direct Meta WhatsApp Cloud API configuration and activation.',
+    keywords: [
+      'channels',
+      'whatsapp',
+      'website chat',
+      'cloud api',
+      'activation',
+      'origins',
+      'credentials',
+      'lifecycle',
+    ],
+    blocks: [
+      {
+        type: 'p',
+        text: 'Owners and Administrators create one Channel Connection per Client Business and default receiving Team. A connection moves from draft to pending verification and then active, and can be suspended, resumed, or disconnected. Credentials are encrypted at rest, never returned by the API, and removed when the connection is disconnected.',
+      },
+      {
+        type: 'h3',
+        text: 'Website Chat activation',
+      },
+      {
+        type: 'list',
+        items: [
+          'Configure the widget display name, welcome message, primary color, optional logo, and at least one allowed HTTPS origin.',
+          'Open the widget on an allowed origin, send a real test message, answer it from the Inbox, and resolve the test conversation.',
+          'Activate Website Chat after the real test conversation is resolved.',
+        ],
+      },
+      {
+        type: 'h3',
+        text: 'WhatsApp activation',
+      },
+      {
+        type: 'list',
+        items: [
+          'Enter the Meta phone number ID, WhatsApp Business Account ID, and access token, then start verification with an authorized test recipient phone number.',
+          'OMICX displays a single-use 10-minute activation code once. Only its hash is stored.',
+          'Send the code from the authorized test recipient to the connected business number. A matching signed webhook creates a flagged Test Conversation; an eligible handler answers through the normal outbound pipeline, and only a matching delivered or read status completes activation.',
+        ],
+      },
+      {
+        type: 'callout',
+        tone: 'warning',
+        text: 'Production WhatsApp delivery requires explicit Meta Cloud API configuration and signed webhook setup. Local development uses a deterministic simulated provider unless WHATSAPP_PROVIDER_MODE=meta is configured.',
+      },
+    ],
+  },
+  {
+    id: 'inbox',
+    title: 'Inbox and conversations',
+    summary: 'Team-scoped conversation lifecycle, WhatsApp reliability, and Routing Exceptions.',
+    keywords: [
+      'inbox',
+      'conversation',
+      'message',
+      'assignment',
+      'transfer',
+      'delivery unknown',
+      'retry',
+      'window',
+      'routing exception',
+    ],
+    blocks: [
+      {
+        type: 'p',
+        text: 'Conversations are scoped to one Client Business and Channel Connection, with one participant identity, one receiving Team, and at most one non-resolved conversation per participant and connection. Support Agents see unassigned conversations in their Teams and their own assigned and resolved history; Supervisors see assigned Client Businesses; Owners and Administrators see the Organization.',
+      },
+      {
+        type: 'h3',
+        text: 'Lifecycle and assignment',
+      },
+      {
+        type: 'list',
+        items: [
+          'Claim an unassigned Team conversation, assign or hand off to an eligible Team member, return it to the Team queue, or transfer it to another Team in the same Client Business.',
+          'A resolved conversation is terminal. A new qualifying inbound message starts a new conversation in the Channel Connection current default Team.',
+          'Only the assigned handler can send replies or recover failed WhatsApp attempts. Owner/Administrator management scope does not bypass handler assignment for sending.',
+        ],
+      },
+      {
+        type: 'h3',
+        text: 'WhatsApp outbound reliability and 24-hour window',
+      },
+      {
+        type: 'list',
+        items: [
+          'Agent sends persist first, then dispatch through a FIFO per-conversation outbox. One unresolved WhatsApp attempt is active at a time.',
+          'Provider acceptance is not delivery. Statuses move through sent, delivered, read, or failed; ambiguous outcomes become Delivery Unknown and are never resent automatically.',
+          'A definitive failure or Delivery Unknown pauses later queued messages until the assigned handler explicitly retries as a new attempt or chooses Skip and Continue. Every recovery decision is audited.',
+          'The 24-hour customer service window is derived from the original inbound customer message timestamp on the server. Agent messages, status callbacks, reactions, and other events do not reset it.',
+        ],
+      },
+      {
+        type: 'p',
+        text: 'Unmatched, unsupported, cross-tenant, or disabled-channel webhooks become terminal Routing Exceptions visible to Owners and Administrators. Routing Exceptions do not support replay in this build.',
+      },
+    ],
+  },
+  {
+    id: 'website-chat',
+    title: 'Website Chat widget',
+    summary:
+      'Allowed-origin widget loading, visitor sessions, bilingual UI, and first-party storage.',
+    keywords: ['widget', 'visitor', 'origin', 'iframe', 'arabic', 'rtl', 'session', 'polling'],
+    blocks: [
+      {
+        type: 'p',
+        text: 'The Website Chat widget is served by OMICX and embedded on an allowed HTTPS origin through the loader iframe. The host page supplies its exact origin; the widget rejects forged, mismatched, wildcard, or wrong-scope bridge messages.',
+      },
+      {
+        type: 'list',
+        items: [
+          'Allowed origins are configured per Website Chat Channel Connection. Suspended, disconnected, draft, or otherwise inactive connections show a generic unavailable state without leaking widget configuration.',
+          'Visitors receive an opaque, hashed, origin-bound token stored in host first-party storage. Expired or wrong-scope tokens are rejected and require an explicit new chat.',
+          'The widget supports English and Arabic with LTR/RTL layout, polls for messages, and deliberately excludes typing indicators, read receipts, attachments, offline forms, and business-hours automation.',
+        ],
+      },
+    ],
+  },
+  {
     id: 'security',
     title: 'Security and audit',
     summary: 'Defense-in-depth controls and append-only audit history implemented in the backend.',
@@ -588,6 +712,18 @@ export const DOC_SECTIONS: DocSection[] = [
             'Supervisor assignments',
             'GET/POST /api/v1/supervisor-assignments; DELETE /api/v1/supervisor-assignments/{membership_id}/{client_business_id}.',
           ],
+          [
+            'Channels',
+            'GET/POST /api/v1/channels; GET/PATCH /api/v1/channels/{id}; PUT /api/v1/channels/{id}/website-chat; PUT /api/v1/channels/{id}/whatsapp; POST /api/v1/channels/{id}/verification; POST /api/v1/channels/{id}/activate; POST /api/v1/channels/{id}/suspend; POST /api/v1/channels/{id}/resume; POST /api/v1/channels/{id}/disconnect; GET /api/v1/channels/{id}/health.',
+          ],
+          [
+            'Conversations',
+            'GET /api/v1/conversations; GET /api/v1/conversations/{id}; GET /api/v1/conversations/{id}/messages; POST /api/v1/conversations/{id}/claim; POST /api/v1/conversations/{id}/assign; POST /api/v1/conversations/{id}/return-to-queue; POST /api/v1/conversations/{id}/transfer; PATCH /api/v1/conversations/{id}/status; POST /api/v1/conversations/{id}/messages; POST /api/v1/conversations/{id}/messages/{message_id}/retry; POST /api/v1/conversations/{id}/messages/{message_id}/skip; GET /api/v1/routing-exceptions.',
+          ],
+          [
+            'Public Website Chat and webhooks',
+            'GET/POST /api/v1/public/website-chat/{public_id}/bootstrap, /session, /messages; GET/POST /api/v1/webhooks/whatsapp.',
+          ],
           ['Health and contract', 'GET /health/live; GET /health/ready; GET /api/v1/openapi.json.'],
         ],
       },
@@ -641,21 +777,21 @@ export const DOC_SECTIONS: DocSection[] = [
       },
       {
         type: 'h3',
-        text: 'Out of scope for the current build',
+        text: 'Out of scope for V1.0',
       },
       {
         type: 'list',
         items: [
-          'Inbox, conversations, messages, customers, visitors, attachments, routing queues, round-robin assignment, or outbound dispatch.',
-          'WhatsApp, Meta Cloud API, webhooks, Channel Connections, or production Website Chat business integration.',
-          'Analytics, billing, campaigns, automations, AI, chatbots, or workflow integrations.',
-          'Cloud deployment packaging and production application Dockerfiles.',
+          'Instagram, Messenger, email, SMS, voice, BSP aggregators, Embedded Signup, templates, campaigns, AI/chatbots, workflow automation, or billing.',
+          'Customer portal, Visitor-to-Customer handoff, typed attachments, typing indicators, read receipts, offline forms, or business-hours automation.',
+          'Routing Exception replay, round-robin assignment, analytics, cloud deployment packaging, and production application Dockerfiles.',
+          'Live Meta verification, BPO pilot validation, and legal review results are external gates and are not claimed by the repository.',
         ],
       },
       {
         type: 'callout',
         tone: 'warning',
-        text: 'The bilingual Website Chat widget in this repository is a foundation interface shell in English and Arabic. It is not connected to a Client Business and does not load visitor or conversation data.',
+        text: 'Direct Meta WhatsApp Cloud API integration is implemented and locally tested with a deterministic provider harness; it has not been verified against a live Meta production account in this repository. Website Chat is implemented for allowed HTTPS origins and remains within the V1.0 limitations above.',
       },
     ],
   },

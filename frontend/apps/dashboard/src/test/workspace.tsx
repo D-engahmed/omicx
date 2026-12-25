@@ -56,6 +56,10 @@ export const ALL_PERMISSIONS = [
   'manage_invitations',
   'manage_supervisor_assignments',
   'accept_invitation',
+  'view_channels',
+  'manage_channels',
+  'view_inbox',
+  'view_routing_exceptions',
 ];
 
 export const OWNER_ME: MockApiResponse = {

@@ -1,4 +1,4 @@
-# OMICX Step 02 local development infrastructure.
+# OMICX local development infrastructure (Steps 02-04).
 # Development-only credentials. Never use these credentials in production.
 # Host ports are bound to loopback and intentionally avoid 5432/6379 so unrelated
 # local containers are never disturbed. Redis uses 55433 because this Windows host

@@ -2,9 +2,17 @@ import type {
   AcceptedResponse,
   AcceptInvitationRequest,
   AcceptInvitationResponse,
+  AssignConversationRequest,
   AssignSupervisorRequest,
   AssignTeamMembershipRequest,
+  ChannelConnectionResponse,
+  ChannelHealthResponse,
   ClientBusinessResponse,
+  ConfigureWebsiteChatRequest,
+  ConfigureWhatsAppRequest,
+  ConversationDetailResponse,
+  ConversationResponse,
+  CreateChannelRequest,
   CreateClientBusinessRequest,
   CreateInvitationRequest,
   CreateOrganizationData,
@@ -21,13 +29,21 @@ import type {
   MembershipResponse,
   MembershipRole,
   MembershipState,
+  MessageResponse,
   RegisterRequest,
   ResendVerificationRequest,
   ResetPasswordRequest,
+  RoutingExceptionResponse,
+  SendReplyRequest,
+  SetConversationStatusRequest,
+  StartVerificationRequest,
+  StartVerificationResponse,
   StatusResponse,
   SupervisorAssignmentResponse,
   TeamMembershipResponse,
   TeamResponse,
+  TransferConversationRequest,
+  UpdateChannelRequest,
   UpdateClientBusinessRequest,
   UpdateMembershipRoleRequest,
   UpdateMembershipStateRequest,
@@ -288,4 +304,173 @@ export function removeSupervisorAssignment(
     'DELETE',
     `${API_ROUTES.supervisorAssignments}/${membershipId}/${clientBusinessId}`,
   );
+}
+
+export function listChannels(): Promise<ChannelConnectionResponse[]> {
+  return request<ChannelConnectionResponse[]>(API_ROUTES.channels);
+}
+
+export function createChannel(input: CreateChannelRequest): Promise<ChannelConnectionResponse> {
+  return post<ChannelConnectionResponse>(API_ROUTES.channels, input);
+}
+
+export function updateChannel(
+  channelId: string,
+  input: UpdateChannelRequest,
+): Promise<ChannelConnectionResponse> {
+  return send<ChannelConnectionResponse>('PATCH', `${API_ROUTES.channels}/${channelId}`, input);
+}
+
+export function configureWebsiteChat(
+  channelId: string,
+  input: ConfigureWebsiteChatRequest,
+): Promise<ChannelConnectionResponse> {
+  return send<ChannelConnectionResponse>(
+    'PUT',
+    `${API_ROUTES.channels}/${channelId}/website-chat`,
+    input,
+  );
+}
+
+export function configureWhatsApp(
+  channelId: string,
+  input: ConfigureWhatsAppRequest,
+): Promise<ChannelConnectionResponse> {
+  return send<ChannelConnectionResponse>(
+    'PUT',
+    `${API_ROUTES.channels}/${channelId}/whatsapp`,
+    input,
+  );
+}
+
+export function startChannelVerification(
+  channelId: string,
+  input: StartVerificationRequest,
+): Promise<StartVerificationResponse> {
+  return post<StartVerificationResponse>(`${API_ROUTES.channels}/${channelId}/verification`, input);
+}
+
+export function activateWebsiteChat(channelId: string): Promise<ChannelConnectionResponse> {
+  return post<ChannelConnectionResponse>(`${API_ROUTES.channels}/${channelId}/activate`);
+}
+
+export function suspendChannel(
+  channelId: string,
+  reasonCode: string,
+): Promise<ChannelConnectionResponse> {
+  return post<ChannelConnectionResponse>(`${API_ROUTES.channels}/${channelId}/suspend`, {
+    reason_code: reasonCode,
+  });
+}
+
+export function resumeChannel(channelId: string): Promise<ChannelConnectionResponse> {
+  return post<ChannelConnectionResponse>(`${API_ROUTES.channels}/${channelId}/resume`);
+}
+
+export function disconnectChannel(
+  channelId: string,
+  reasonCode: string,
+): Promise<ChannelConnectionResponse> {
+  return post<ChannelConnectionResponse>(`${API_ROUTES.channels}/${channelId}/disconnect`, {
+    reason_code: reasonCode,
+  });
+}
+
+export function getChannelHealth(channelId: string): Promise<ChannelHealthResponse> {
+  return request<ChannelHealthResponse>(`${API_ROUTES.channels}/${channelId}/health`);
+}
+
+export interface ConversationListQuery {
+  status?: string;
+  channel_type?: string;
+  client_business_id?: string;
+  team_id?: string;
+  limit?: number;
+}
+
+export function listConversations(
+  query: ConversationListQuery = {},
+): Promise<ConversationResponse[]> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  return request<ConversationResponse[]>(`${API_ROUTES.conversations}${suffix}`);
+}
+
+export function getConversation(conversationId: string): Promise<ConversationDetailResponse> {
+  return request<ConversationDetailResponse>(`${API_ROUTES.conversations}/${conversationId}`);
+}
+
+export function claimConversation(conversationId: string): Promise<ConversationDetailResponse> {
+  return post<ConversationDetailResponse>(`${API_ROUTES.conversations}/${conversationId}/claim`);
+}
+
+export function assignConversation(
+  conversationId: string,
+  input: AssignConversationRequest,
+): Promise<ConversationDetailResponse> {
+  return post<ConversationDetailResponse>(
+    `${API_ROUTES.conversations}/${conversationId}/assign`,
+    input,
+  );
+}
+
+export function returnConversationToQueue(
+  conversationId: string,
+): Promise<ConversationDetailResponse> {
+  return post<ConversationDetailResponse>(
+    `${API_ROUTES.conversations}/${conversationId}/return-to-queue`,
+  );
+}
+
+export function transferConversation(
+  conversationId: string,
+  input: TransferConversationRequest,
+): Promise<ConversationDetailResponse> {
+  return post<ConversationDetailResponse>(
+    `${API_ROUTES.conversations}/${conversationId}/transfer`,
+    input,
+  );
+}
+
+export function setConversationStatus(
+  conversationId: string,
+  input: SetConversationStatusRequest,
+): Promise<ConversationDetailResponse> {
+  return send<ConversationDetailResponse>(
+    'PATCH',
+    `${API_ROUTES.conversations}/${conversationId}/status`,
+    input,
+  );
+}
+
+export function sendConversationReply(
+  conversationId: string,
+  input: SendReplyRequest,
+): Promise<MessageResponse> {
+  return post<MessageResponse>(`${API_ROUTES.conversations}/${conversationId}/messages`, input);
+}
+
+export function retryOutboundMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<MessageResponse> {
+  return post<MessageResponse>(
+    `${API_ROUTES.conversations}/${conversationId}/messages/${messageId}/retry`,
+  );
+}
+
+export function skipOutboundMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<MessageResponse> {
+  return post<MessageResponse>(
+    `${API_ROUTES.conversations}/${conversationId}/messages/${messageId}/skip`,
+  );
+}
+
+export function listRoutingExceptions(): Promise<RoutingExceptionResponse[]> {
+  return request<RoutingExceptionResponse[]>(API_ROUTES.routingExceptions);
 }

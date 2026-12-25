@@ -53,6 +53,17 @@ async fn openapi_endpoint_matches_committed_contract() {
         "/api/v1/auth/password/forgot",
         "/api/v1/auth/password/reset",
         "/api/v1/organizations",
+        "/api/v1/channels",
+        "/api/v1/channels/{channel_id}/verification",
+        "/api/v1/channels/{channel_id}/health",
+        "/api/v1/conversations",
+        "/api/v1/conversations/{conversation_id}/messages",
+        "/api/v1/conversations/{conversation_id}/transfer",
+        "/api/v1/routing-exceptions",
+        "/api/v1/public/website-chat/{public_id}/bootstrap",
+        "/api/v1/public/website-chat/{public_id}/session",
+        "/api/v1/public/website-chat/{public_id}/messages",
+        "/api/v1/webhooks/whatsapp",
     ] {
         assert!(served["paths"][path].is_object(), "missing path {path}");
     }

@@ -15,7 +15,11 @@ pub async fn origin_validation(
     next: Next,
 ) -> Result<Response, ApiError> {
     let method = request.method();
-    if request.uri().path().starts_with("/api/v1/")
+    let path = request.uri().path();
+    let has_route_specific_protection =
+        path.starts_with("/api/v1/webhooks/") || path.starts_with("/api/v1/public/website-chat/");
+    if path.starts_with("/api/v1/")
+        && !has_route_specific_protection
         && matches!(
             *method,
             Method::POST | Method::PUT | Method::PATCH | Method::DELETE

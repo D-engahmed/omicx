@@ -1,6 +1,6 @@
 # Step 04 Security Audit, Remediation Ledger, and Threat Model
 
-Audit date: 2026-12-25. Scope: `main` at `6386c81bc0a469a4a8410597c1141822b76f1113` plus the uncommitted Step 04 branch diff (`feat/step-04-channels-conversation-core`). The review covered the Step 01-03 baseline controls as they interact with Step 04 and the new Rust/PostgreSQL/React code.
+Audit date: 2026-12-25. Scope: `main` at `6386c81bc0a469a4a8410597c1141822b76f1113` plus the Step 04 branch diff through PR #4 fix commit `dfbf8d8dfe0beb65ba254ea87d0d71edde65aa64` (`feat/step-04-channels-conversation-core`), including the forward-only outbound-claim concurrency fix in migration `0013`. The review covered the Step 01-03 baseline controls as they interact with Step 04 and the new Rust/PostgreSQL/React code.
 
 ## Prioritized audit report
 

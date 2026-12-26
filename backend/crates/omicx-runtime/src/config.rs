@@ -22,6 +22,12 @@ const DEV_DEFAULT_EMAIL_PAYLOAD_KEY_ID: &str = "dev-key-v1";
 // 32-byte development-only placeholder: ASCII "0123456789abcdef0123456789abcdef".
 // Production refuses to start unless both key material and key ID are supplied.
 const DEV_DEFAULT_EMAIL_PAYLOAD_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+const DEV_DEFAULT_CHANNEL_CREDENTIAL_KEY_ID: &str = "dev-channel-key-v1";
+// Development-only placeholder key, rejected in production unless replaced.
+const DEV_DEFAULT_CHANNEL_CREDENTIAL_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+const DEV_DEFAULT_WHATSAPP_APP_SECRET: &str = "dev-whatsapp-app-secret-change-me";
+const DEV_DEFAULT_WHATSAPP_VERIFY_TOKEN: &str = "dev-whatsapp-verify-token-change-me";
+const DEV_DEFAULT_WHATSAPP_GRAPH_API_VERSION: &str = "v23.0";
 const DEV_DEFAULT_SESSION_IDLE_SECONDS: u64 = 30 * 60;
 const DEV_DEFAULT_SESSION_ABSOLUTE_SECONDS: u64 = 12 * 60 * 60;
 
@@ -555,6 +561,193 @@ impl EmailPayloadKeyConfig {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelCredentialKeyConfig {
+    pub key_id: String,
+    pub key: [u8; 32],
+}
+
+impl fmt::Debug for ChannelCredentialKeyConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ChannelCredentialKeyConfig")
+            .field("key_id", &self.key_id)
+            .field("key", &"<redacted>")
+            .finish()
+    }
+}
+
+impl ChannelCredentialKeyConfig {
+    pub fn from_env(environment: Environment) -> Result<Self, ConfigError> {
+        Self::from_lookup(environment, &|key| std::env::var(key).ok())
+    }
+
+    pub fn from_lookup(
+        environment: Environment,
+        lookup: EnvLookup<'_>,
+    ) -> Result<Self, ConfigError> {
+        let production = environment == Environment::Production;
+        let key_id = match lookup_optional(lookup, "CHANNEL_CREDENTIALS_KEY_ID") {
+            Some(value) => value,
+            None if production => {
+                return Err(ConfigError::Missing("CHANNEL_CREDENTIALS_KEY_ID"));
+            }
+            None => DEV_DEFAULT_CHANNEL_CREDENTIAL_KEY_ID.to_owned(),
+        };
+        if key_id.is_empty()
+            || key_id.len() > 64
+            || !key_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        {
+            return Err(invalid(
+                "CHANNEL_CREDENTIALS_KEY_ID",
+                "expected 1-64 ASCII letters, digits, dot, underscore, or hyphen",
+            ));
+        }
+
+        let raw_key = match lookup_optional(lookup, "CHANNEL_CREDENTIALS_KEY") {
+            Some(value) => value,
+            None if production => return Err(ConfigError::Missing("CHANNEL_CREDENTIALS_KEY")),
+            None => DEV_DEFAULT_CHANNEL_CREDENTIAL_KEY.to_owned(),
+        };
+        let decoded = BASE64_STANDARD.decode(raw_key.as_bytes()).map_err(|_| {
+            invalid(
+                "CHANNEL_CREDENTIALS_KEY",
+                "expected a base64-encoded 32-byte key",
+            )
+        })?;
+        let key: [u8; 32] = decoded.try_into().map_err(|_| {
+            invalid(
+                "CHANNEL_CREDENTIALS_KEY",
+                "expected a base64-encoded 32-byte key",
+            )
+        })?;
+
+        Ok(Self { key_id, key })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct WhatsAppConfig {
+    pub app_secret: String,
+    pub verify_token: String,
+    pub graph_api_version: String,
+}
+
+impl fmt::Debug for WhatsAppConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WhatsAppConfig")
+            .field("app_secret", &"<redacted>")
+            .field("verify_token", &"<redacted>")
+            .field("graph_api_version", &self.graph_api_version)
+            .finish()
+    }
+}
+
+impl WhatsAppConfig {
+    pub fn from_env(environment: Environment) -> Result<Self, ConfigError> {
+        Self::from_lookup(environment, &|key| std::env::var(key).ok())
+    }
+
+    pub fn from_lookup(
+        environment: Environment,
+        lookup: EnvLookup<'_>,
+    ) -> Result<Self, ConfigError> {
+        let production = environment == Environment::Production;
+        let app_secret = match lookup_optional(lookup, "WHATSAPP_APP_SECRET") {
+            Some(value) => value,
+            None if production => return Err(ConfigError::Missing("WHATSAPP_APP_SECRET")),
+            None => DEV_DEFAULT_WHATSAPP_APP_SECRET.to_owned(),
+        };
+        if app_secret.len() < 8
+            || app_secret.len() > 256
+            || !app_secret
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && !byte.is_ascii_whitespace())
+        {
+            return Err(invalid(
+                "WHATSAPP_APP_SECRET",
+                "expected 8-256 visible ASCII characters without whitespace",
+            ));
+        }
+
+        let verify_token = match lookup_optional(lookup, "WHATSAPP_VERIFY_TOKEN") {
+            Some(value) => value,
+            None if production => return Err(ConfigError::Missing("WHATSAPP_VERIFY_TOKEN")),
+            None => DEV_DEFAULT_WHATSAPP_VERIFY_TOKEN.to_owned(),
+        };
+        if verify_token.len() < 8
+            || verify_token.len() > 128
+            || !verify_token
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && !byte.is_ascii_whitespace())
+        {
+            return Err(invalid(
+                "WHATSAPP_VERIFY_TOKEN",
+                "expected 8-128 visible ASCII characters without whitespace",
+            ));
+        }
+
+        let graph_api_version = lookup_optional(lookup, "WHATSAPP_GRAPH_API_VERSION")
+            .unwrap_or_else(|| DEV_DEFAULT_WHATSAPP_GRAPH_API_VERSION.to_owned());
+        if graph_api_version.len() > 16
+            || !graph_api_version.starts_with('v')
+            || !graph_api_version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+        {
+            return Err(invalid(
+                "WHATSAPP_GRAPH_API_VERSION",
+                "expected a Graph API version such as v23.0",
+            ));
+        }
+
+        Ok(Self {
+            app_secret,
+            verify_token,
+            graph_api_version,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhatsAppProviderMode {
+    Simulated,
+    Meta,
+}
+
+impl WhatsAppProviderMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Simulated => "simulated",
+            Self::Meta => "meta",
+        }
+    }
+}
+
+fn parse_whatsapp_provider_mode(
+    environment: Environment,
+    lookup: EnvLookup<'_>,
+) -> Result<WhatsAppProviderMode, ConfigError> {
+    let production = environment == Environment::Production;
+    match lookup_optional(lookup, "WHATSAPP_PROVIDER_MODE") {
+        Some(value) if value == "meta" => Ok(WhatsAppProviderMode::Meta),
+        Some(value) if value == "simulated" && !production => Ok(WhatsAppProviderMode::Simulated),
+        Some(_) if production => Err(invalid(
+            "WHATSAPP_PROVIDER_MODE",
+            "expected meta when APP_ENV=production",
+        )),
+        Some(_) => Err(invalid(
+            "WHATSAPP_PROVIDER_MODE",
+            "expected simulated or meta",
+        )),
+        None if production => Err(ConfigError::Missing("WHATSAPP_PROVIDER_MODE")),
+        None => Ok(WhatsAppProviderMode::Simulated),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeConfig {
     pub logging: LoggingConfig,
@@ -594,6 +787,8 @@ pub struct ApiConfig {
     pub session_absolute_timeout_seconds: u64,
     pub email: EmailConfig,
     pub email_payload_key: EmailPayloadKeyConfig,
+    pub channel_credential_key: ChannelCredentialKeyConfig,
+    pub whatsapp: WhatsAppConfig,
 }
 
 impl ApiConfig {
@@ -669,6 +864,9 @@ impl ApiConfig {
         let email = EmailConfig::from_lookup(runtime.logging.environment, lookup)?;
         let email_payload_key =
             EmailPayloadKeyConfig::from_lookup(runtime.logging.environment, lookup)?;
+        let channel_credential_key =
+            ChannelCredentialKeyConfig::from_lookup(runtime.logging.environment, lookup)?;
+        let whatsapp = WhatsAppConfig::from_lookup(runtime.logging.environment, lookup)?;
 
         Ok(Self {
             runtime,
@@ -680,6 +878,8 @@ impl ApiConfig {
             session_absolute_timeout_seconds,
             email,
             email_payload_key,
+            channel_credential_key,
+            whatsapp,
         })
     }
 }
@@ -690,10 +890,16 @@ pub struct WorkerConfig {
     pub public_url: String,
     pub email: EmailConfig,
     pub email_payload_key: EmailPayloadKeyConfig,
+    pub channel_credential_key: ChannelCredentialKeyConfig,
+    pub whatsapp: WhatsAppConfig,
+    pub whatsapp_provider_mode: WhatsAppProviderMode,
     pub poll_interval_milliseconds: u64,
     pub outbox_lease_seconds: u64,
     pub outbox_batch_size: u32,
     pub outbox_retention_days: u32,
+    pub whatsapp_outbound_batch_size: u32,
+    pub whatsapp_outbound_lease_seconds: u64,
+    pub whatsapp_request_timeout_seconds: u64,
 }
 
 impl WorkerConfig {
@@ -707,7 +913,19 @@ impl WorkerConfig {
         let public_url = parse_public_url(environment, &lookup)?;
         let email = EmailConfig::from_env(environment)?;
         let email_payload_key = EmailPayloadKeyConfig::from_env(environment)?;
-        Self::assemble(runtime, public_url, email, email_payload_key, &lookup)
+        let channel_credential_key = ChannelCredentialKeyConfig::from_env(environment)?;
+        let whatsapp = WhatsAppConfig::from_env(environment)?;
+        let whatsapp_provider_mode = parse_whatsapp_provider_mode(environment, &lookup)?;
+        Self::assemble(
+            runtime,
+            public_url,
+            email,
+            email_payload_key,
+            channel_credential_key,
+            whatsapp,
+            whatsapp_provider_mode,
+            &lookup,
+        )
     }
 
     pub fn from_lookup(lookup: EnvLookup<'_>) -> Result<Self, ConfigError> {
@@ -716,21 +934,53 @@ impl WorkerConfig {
         let public_url = parse_public_url(environment, lookup)?;
         let email = EmailConfig::from_lookup(environment, lookup)?;
         let email_payload_key = EmailPayloadKeyConfig::from_lookup(environment, lookup)?;
-        Self::assemble(runtime, public_url, email, email_payload_key, lookup)
+        let channel_credential_key = ChannelCredentialKeyConfig::from_lookup(environment, lookup)?;
+        let whatsapp = WhatsAppConfig::from_lookup(environment, lookup)?;
+        let whatsapp_provider_mode = parse_whatsapp_provider_mode(environment, lookup)?;
+        Self::assemble(
+            runtime,
+            public_url,
+            email,
+            email_payload_key,
+            channel_credential_key,
+            whatsapp,
+            whatsapp_provider_mode,
+            lookup,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assemble(
         runtime: RuntimeConfig,
         public_url: String,
         email: EmailConfig,
         email_payload_key: EmailPayloadKeyConfig,
+        channel_credential_key: ChannelCredentialKeyConfig,
+        whatsapp: WhatsAppConfig,
+        whatsapp_provider_mode: WhatsAppProviderMode,
         lookup: EnvLookup<'_>,
     ) -> Result<Self, ConfigError> {
+        let whatsapp_outbound_lease_seconds =
+            parse_u64(lookup, "WHATSAPP_OUTBOUND_LEASE_SECONDS", Some(60), 5)?;
+        let whatsapp_request_timeout_seconds =
+            parse_u64(lookup, "WHATSAPP_REQUEST_TIMEOUT_SECONDS", Some(10), 1)?;
+        // A lease shorter than or equal to the provider request timeout lets
+        // another worker reap and retry a send while the first request is
+        // still in flight, which risks duplicate customer messages.
+        if whatsapp_outbound_lease_seconds <= whatsapp_request_timeout_seconds {
+            return Err(invalid(
+                "WHATSAPP_OUTBOUND_LEASE_SECONDS",
+                "must be greater than WHATSAPP_REQUEST_TIMEOUT_SECONDS",
+            ));
+        }
         Ok(Self {
             runtime,
             public_url,
             email,
             email_payload_key,
+            channel_credential_key,
+            whatsapp,
+            whatsapp_provider_mode,
             poll_interval_milliseconds: parse_u64(
                 lookup,
                 "OUTBOX_POLL_INTERVAL_MS",
@@ -740,6 +990,9 @@ impl WorkerConfig {
             outbox_lease_seconds: parse_u64(lookup, "OUTBOX_LEASE_SECONDS", Some(60), 5)?,
             outbox_batch_size: parse_u32(lookup, "OUTBOX_BATCH_SIZE", 10, 1)?,
             outbox_retention_days: parse_u32(lookup, "OUTBOX_RETENTION_DAYS", 7, 1)?,
+            whatsapp_outbound_batch_size: parse_u32(lookup, "WHATSAPP_OUTBOUND_BATCH_SIZE", 10, 1)?,
+            whatsapp_outbound_lease_seconds,
+            whatsapp_request_timeout_seconds,
         })
     }
 }
@@ -836,6 +1089,14 @@ mod tests {
                 "EMAIL_PAYLOAD_ENCRYPTION_KEY",
                 "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
             ),
+            ("CHANNEL_CREDENTIALS_KEY_ID", "prod-channel-key-v1"),
+            (
+                "CHANNEL_CREDENTIALS_KEY",
+                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+            ),
+            ("WHATSAPP_APP_SECRET", "prod_whatsapp_app_secret_value"),
+            ("WHATSAPP_VERIFY_TOKEN", "prod_whatsapp_verify_token"),
+            ("WHATSAPP_PROVIDER_MODE", "meta"),
         ]
     }
 
@@ -924,7 +1185,11 @@ mod tests {
         assert_eq!(config.session_absolute_timeout_seconds, 28800);
         assert_eq!(config.email.from, "OMICX <no-reply@omicx.example>");
         assert_eq!(config.email_payload_key.key_id, "prod-key-v1");
-        assert!(!format!("{config:?}").contains("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="));
+        assert_eq!(config.channel_credential_key.key_id, "prod-channel-key-v1");
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="));
+        assert!(!debug.contains("prod_whatsapp_app_secret_value"));
+        assert!(!debug.contains("prod_whatsapp_verify_token"));
 
         let mut starttls = production_overrides();
         starttls.retain(|(key, _)| *key != "EMAIL_SMTP_URL");

@@ -13,6 +13,10 @@ pub enum RateLimitAction {
     ResetPassword,
     InvitationPreview,
     InvitationAccept,
+    WebsiteChatBootstrap,
+    WebsiteChatSession,
+    WebsiteChatMessage,
+    WebsiteChatPoll,
 }
 
 impl RateLimitAction {
@@ -26,6 +30,10 @@ impl RateLimitAction {
             Self::ResetPassword => "reset_password",
             Self::InvitationPreview => "invitation_preview",
             Self::InvitationAccept => "invitation_accept",
+            Self::WebsiteChatBootstrap => "website_chat_bootstrap",
+            Self::WebsiteChatSession => "website_chat_session",
+            Self::WebsiteChatMessage => "website_chat_message",
+            Self::WebsiteChatPoll => "website_chat_poll",
         }
     }
 
@@ -51,6 +59,22 @@ impl RateLimitAction {
             Self::ResetPassword => vec![RateLimitRule::source(60, 15 * 60)],
             Self::InvitationPreview => vec![RateLimitRule::source(120, 15 * 60)],
             Self::InvitationAccept => vec![RateLimitRule::source(60, 15 * 60)],
+            Self::WebsiteChatBootstrap => vec![
+                RateLimitRule::source(300, 15 * 60),
+                RateLimitRule::account(3_000, 15 * 60),
+            ],
+            Self::WebsiteChatSession => vec![
+                RateLimitRule::source(120, 15 * 60),
+                RateLimitRule::account(600, 60 * 60),
+            ],
+            Self::WebsiteChatMessage => vec![
+                RateLimitRule::source(120, 15 * 60),
+                RateLimitRule::account(300, 15 * 60),
+            ],
+            Self::WebsiteChatPoll => vec![
+                RateLimitRule::source(600, 15 * 60),
+                RateLimitRule::account(3_000, 15 * 60),
+            ],
         }
     }
 }
@@ -168,6 +192,10 @@ mod tests {
             RateLimitAction::ResetPassword,
             RateLimitAction::InvitationPreview,
             RateLimitAction::InvitationAccept,
+            RateLimitAction::WebsiteChatBootstrap,
+            RateLimitAction::WebsiteChatSession,
+            RateLimitAction::WebsiteChatMessage,
+            RateLimitAction::WebsiteChatPoll,
         ] {
             let rules = action.limits();
             assert!(!rules.is_empty());

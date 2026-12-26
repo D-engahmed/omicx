@@ -238,11 +238,12 @@ export function DashboardPage() {
           </section>
 
           <section className="card roadmap-card" aria-labelledby="roadmap-title">
-            <p className="eyebrow">Next milestones</p>
-            <h2 id="roadmap-title">More workspace tools are coming</h2>
+            <p className="eyebrow">Step 04 messaging</p>
+            <h2 id="roadmap-title">Channels and Inbox are available</h2>
             <p>
-              Inbox, conversation, and workforce tools are planned for later milestones. No sample
-              conversations or customer data are loaded here.
+              Configure Website Chat or direct Meta WhatsApp Cloud API connections and work
+              conversations from the Inbox. Additional channels, templates, campaigns, and
+              automation remain out of scope for V1.0.
             </p>
           </section>
         </aside>

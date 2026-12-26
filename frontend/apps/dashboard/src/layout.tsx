@@ -32,6 +32,18 @@ interface NavigationItem {
 const workspaceNavigation: NavigationItem[] = [
   { to: '/dashboard', label: 'Overview', icon: 'overview' },
   {
+    to: '/inbox',
+    label: 'Inbox',
+    icon: 'mail',
+    permission: Permission.ViewInbox,
+  },
+  {
+    to: '/channels',
+    label: 'Channels',
+    icon: 'layers',
+    permission: Permission.ViewChannels,
+  },
+  {
     to: '/workspace/client-businesses',
     label: 'Client Businesses',
     icon: 'building',
@@ -61,9 +73,27 @@ const workspaceNavigation: NavigationItem[] = [
     icon: 'shield',
     permission: Permission.ViewWorkspace,
   },
+  {
+    to: '/routing-exceptions',
+    label: 'Routing exceptions',
+    icon: 'clock',
+    permission: Permission.ViewRoutingExceptions,
+  },
 ];
 
 function pageContext(pathname: string): { section: string; title: string } {
+  if (pathname.startsWith('/inbox/')) {
+    return { section: 'Inbox', title: 'Conversation' };
+  }
+  if (pathname === '/inbox') {
+    return { section: 'Inbox', title: 'Conversations' };
+  }
+  if (pathname === '/channels') {
+    return { section: 'Channels', title: 'Channel Connections' };
+  }
+  if (pathname === '/routing-exceptions') {
+    return { section: 'Operations', title: 'Routing Exceptions' };
+  }
   if (pathname.startsWith('/workspace/client-businesses/')) {
     return { section: 'Client Businesses', title: 'Client Business details' };
   }

@@ -11,12 +11,16 @@ use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use axum::response::Response;
 use omicx_api::auth::SecurityConfig;
+use omicx_api::channels::credentials::ChannelCredentialCipher;
 use omicx_api::email::{CapturingEmailSender, EmailSender};
 use omicx_api::identity::password::PasswordService;
 use omicx_api::outbox::{OutboxCipher, OutboxRunStats, process_outbox_batch};
 use omicx_api::{AppState, build_router};
 use omicx_runtime::cache::Cache;
-use omicx_runtime::config::{CacheConfig, DatabaseConfig, EmailPayloadKeyConfig, Environment};
+use omicx_runtime::config::{
+    CacheConfig, ChannelCredentialKeyConfig, DatabaseConfig, EmailPayloadKeyConfig, Environment,
+    WhatsAppConfig,
+};
 use omicx_runtime::database;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -130,6 +134,10 @@ pub fn build_test_router(
     email_sender: Arc<dyn EmailSender>,
     security: Arc<SecurityConfig>,
 ) -> Router {
+    let channel_key = ChannelCredentialKeyConfig::from_env(Environment::Development)
+        .expect("development channel credential key configuration should parse");
+    let whatsapp = WhatsAppConfig::from_env(Environment::Development)
+        .expect("development WhatsApp configuration should parse");
     let state = AppState {
         database: pool,
         cache,
@@ -137,6 +145,8 @@ pub fn build_test_router(
         security,
         email_sender,
         outbox_cipher: outbox_cipher(),
+        channel_credential_cipher: Arc::new(ChannelCredentialCipher::from_config(&channel_key)),
+        whatsapp_config: Arc::new(whatsapp),
         password_service: PasswordService::new().expect("password service should initialize"),
     };
     build_router(state, &[ALLOWED_ORIGIN.to_owned()])

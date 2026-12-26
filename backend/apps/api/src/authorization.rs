@@ -26,6 +26,10 @@ pub enum Permission {
     ManageInvitations,
     ManageSupervisorAssignments,
     AcceptInvitation,
+    ViewChannels,
+    ManageChannels,
+    ViewInbox,
+    ViewRoutingExceptions,
 }
 
 impl Permission {
@@ -35,8 +39,10 @@ impl Permission {
             | Self::ViewClientBusinesses
             | Self::ViewTeams
             | Self::ViewTeamMemberships
+            | Self::ViewChannels
+            | Self::ViewInbox
             | Self::AcceptInvitation => true,
-            Self::ViewMemberships | Self::ViewInvitations => {
+            Self::ViewMemberships | Self::ViewInvitations | Self::ViewRoutingExceptions => {
                 matches!(role, MembershipRole::Owner | MembershipRole::Administrator)
             }
             Self::ManageClientBusinesses
@@ -45,7 +51,8 @@ impl Permission {
             | Self::ManageMembershipRole
             | Self::ManageMembershipState
             | Self::ManageInvitations
-            | Self::ManageSupervisorAssignments => {
+            | Self::ManageSupervisorAssignments
+            | Self::ManageChannels => {
                 matches!(role, MembershipRole::Owner | MembershipRole::Administrator)
             }
         }

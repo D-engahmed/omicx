@@ -1,6 +1,6 @@
 # Local Development Guide
 
-This guide covers running the Step 02 security remediation and Step 03 Organization Workspace and Access Management milestone on a workstation. It assumes Windows PowerShell for examples, but the Rust, pnpm, Docker Compose, and HTTP commands are cross-platform.
+This guide covers running the Step 02 security remediation, Step 03 Organization Workspace and Access Management, and Step 04 Channels and Conversation Core milestone on a workstation. Step 04-specific channel setup, seed data, webhook simulation, and deterministic provider harness details are in [`step-04-channel-setup-and-simulation.md`](step-04-channel-setup-and-simulation.md). It assumes Windows PowerShell for examples, but the Rust, pnpm, Docker Compose, and HTTP commands are cross-platform.
 
 ## Prerequisites
 
@@ -19,7 +19,7 @@ This guide covers running the Step 02 security remediation and Step 03 Organizat
 | Mailpit web UI | `http://127.0.0.1:8025` | Inspect verification, password-reset, and invitation messages. |
 | API | `127.0.0.1:8080` | Development default `API_BIND_ADDR`. |
 | Dashboard dev server | `https://127.0.0.1:5173` | Vite HTTPS; `/health` and `/api` proxy to `127.0.0.1:8080`. |
-| Widget dev server | `http://127.0.0.1:5174` | Vite; unchanged bilingual widget shell. |
+| Widget dev server | `http://127.0.0.1:5174` | Vite; connected bilingual Website Chat widget; proxies `/health` and `/api` to `http://127.0.0.1:8080`. |
 | Dashboard preview | `https://127.0.0.1:4173` | Static build preview only; it has no API proxy. |
 | Widget preview | `http://127.0.0.1:4174` | Built output preview. |
 
@@ -72,6 +72,15 @@ Copy-Item .env.example .env
 | `OUTBOX_LEASE_SECONDS` | No (Worker) | `60` | Positive integer >= 5; atomic lease duration for claimed rows. |
 | `OUTBOX_BATCH_SIZE` | No (Worker) | `10` | Positive integer >= 1; claimed batch size (bounded in SQL). |
 | `OUTBOX_RETENTION_DAYS` | No (Worker) | `7` | Positive integer >= 1; retention window for delivered/terminal/expired outbox rows before deletion. |
+| `CHANNEL_CREDENTIALS_KEY_ID` | API + Worker; production | `dev-channel-key-v1` | Explicit key ID/version (1-64 ASCII letters, digits, `.`, `_`, `-`) for encrypted channel credentials. Separate from the email outbox key. |
+| `CHANNEL_CREDENTIALS_KEY` | API + Worker; production | fixed development-only base64 32-byte placeholder | Base64 encoding of exactly 32 bytes. Production fails startup if missing/invalid. Never reuse the development value in production. |
+| `WHATSAPP_APP_SECRET` | API; production | non-secret development placeholder | HMAC-SHA256 secret used to validate `X-Hub-Signature-256` over raw webhook bodies. Required explicitly in production. |
+| `WHATSAPP_VERIFY_TOKEN` | API; production | non-secret development placeholder | Expected Meta webhook verification token for `GET /api/v1/webhooks/whatsapp`. Required explicitly in production. |
+| `WHATSAPP_GRAPH_API_VERSION` | API + Worker | `v23.0` | Graph API version segment for the direct Meta adapter. |
+| `WHATSAPP_PROVIDER_MODE` | Worker | `simulated` | `simulated` (deterministic local harness) or `meta` (live direct Meta Cloud API). Production rejects `simulated`. |
+| `WHATSAPP_OUTBOUND_BATCH_SIZE` | No (Worker) | `10` | Positive integer; claimed outbound batch size. |
+| `WHATSAPP_OUTBOUND_LEASE_SECONDS` | No (Worker) | `60` | Positive integer >= 5; must be strictly greater than `WHATSAPP_REQUEST_TIMEOUT_SECONDS`. |
+| `WHATSAPP_REQUEST_TIMEOUT_SECONDS` | No (Worker) | `10` | Positive integer >= 1; provider request timeout. Ambiguous timeout outcomes become Delivery Unknown. |
 
 Configuration errors name the offending variable (for example `missing required environment variable: DATABASE_URL`) and never echo secret values. `Debug` output for database, cache, SMTP, and outbox payload key configuration redacts key material/URLs. Unknown keys in API request payloads are rejected, not silently ignored. Production startup fails rather than silently using development email, insecure SMTP, or a missing outbox key.
 
@@ -145,6 +154,11 @@ cargo run -p omicx-migrate
 - `0006_step03_invitation_expiry.sql`: persistent invitation expiry lookup and defensive validation trigger hardening.
 - `0007_step02_outbox_claim_qualify.sql`: qualifies outbox claim columns to prevent SQL ambiguity.
 - `0008_step03_client_business_timezone_fix.sql`: forward-only fix for the `create_client_business` `pg_timezone_names` output-column `name` ambiguity; qualifies the lookup while preserving authorization, validation, Organization derivation, `Africa/Cairo` default, audit behavior, grants, security-definer ownership, and pinned `search_path`.
+- `0009_step04_channels_conversation_schema.sql`: Step 04 channel, origin, credential, activation-test, customer/identity, visitor/test-identity, conversation, message, outbound-attempt, webhook-event, and routing-exception tables; composite FKs, partial unique indexes, triggers, RLS, and narrow grants.
+- `0010_step04_channel_and_website_functions.sql`: channel lifecycle/configuration functions, credential storage helpers, and Website Chat bootstrap/session/message functions.
+- `0011_step04_conversation_functions.sql`: conversation claim/assign/return/transfer/status, reply, outbound recovery, eligible-handler lookup, and `conversation_transferable_teams` functions.
+- `0012_step04_outbound_webhook_functions.sql`: outbound claim/attempt/status functions, lease reaping, ineligible queue sweep, WhatsApp webhook ingestion/status reconciliation, routing exceptions, and 30-day terminal test-content purge.
+- `0013_step04_outbound_claim_lock_message.sql`: forward-only concurrency fix for `outbound_claim_next`; locks the candidate message row together with the conversation so READ COMMITTED EvalPlanQual rechecks skip a queued row another worker already committed as `sending` instead of returning an empty claim batch.
 
 Applied migrations are idempotent; rerunning the binary on an up-to-date database exits successfully. Do not edit an applied historical migration in place; add a new numbered forward migration. `backend/crates/omicx-runtime/build.rs` emits `cargo:rerun-if-changed` for the migrations directory so new/edited migration files trigger a rebuild of embedded migrations.
 
@@ -161,8 +175,9 @@ Expected startup behavior:
 - Fails non-zero with safe output when configuration is invalid or PostgreSQL is unavailable.
 - Uses `DATABASE_URL` (`omicx_app`) for request handling.
 - Logs a warning and continues when Redis is unavailable; PostgreSQL is still ready.
-- Serves authentication, recovery, invitation preview/accept, and workspace endpoints, but sensitive auth/recovery/invitation preview/accept endpoints return a safe `503` while Redis is unavailable. They never bypass rate limits.
-- Enqueues verification, password-reset, and invitation emails into the encrypted outbox in the same transaction as the domain write. API handlers never connect to SMTP synchronously.
+- Serves authentication, recovery, invitation preview/accept, workspace, channel administration, conversation/inbox, Routing Exception, public Website Chat, and WhatsApp webhook endpoints. Sensitive auth/recovery/invitation preview/accept and public Website Chat endpoints return a safe `503` while Redis is unavailable; they never bypass rate limits.
+- Enqueues verification, password-reset, and invitation emails into the encrypted outbox in the same transaction as the domain write. API handlers never connect to SMTP synchronously. Agent WhatsApp replies persist message/attempt intent in PostgreSQL and are dispatched asynchronously by the Worker; the API never sends provider requests synchronously.
+- Public Website Chat routes use route-specific body limits (8 KiB session, 64 KiB messages) and validate exact stored allowed origins; WhatsApp webhook routes use a 256 KiB body limit and constant-time raw-body HMAC verification.
 - Binds `127.0.0.1:8080` in development and serves until Ctrl+C (or SIGTERM on Unix).
 - Closes the PostgreSQL pool within `SHUTDOWN_GRACE_SECONDS` after shutdown starts.
 
@@ -197,10 +212,10 @@ Worker behavior:
 - Polls `email_outbox_claim` (atomic `FOR UPDATE SKIP LOCKED` claim with lease), decrypts matching-key rows, sends through SMTP, and marks delivered or schedules bounded retry; exhausted attempts become `terminal_failed` with a safe error code.
 - Recovers abandoned leases after crashes/restarts; restarting the Worker does not duplicate already delivered rows.
 - Periodically expires due Organizations invitations (`expire_organization_invitations`) and deletes delivered/terminal/expired outbox rows past retention.
-- Logs only counts/status metrics and safe error classes; never logs recipients, tokens, or decrypted payloads.
+- Processes WhatsApp outbound intents FIFO per conversation through the configured provider (`simulated` locally, `meta` when `WHATSAPP_PROVIDER_MODE=meta`), reaps expired WhatsApp outbound leases, marks ineligible suspended/disconnected queued sends, reconciles provider status/error callbacks, and hard-purges terminal activation-test content after 30 days while retaining minimized metadata. Ambiguous provider outcomes become Delivery Unknown and are never resent automatically.
+- Validates `CHANNEL_CREDENTIALS_KEY`, `WHATSAPP_APP_SECRET`/`WHATSAPP_VERIFY_TOKEN` production requirements, and rejects `WHATSAPP_OUTBOUND_LEASE_SECONDS <= WHATSAPP_REQUEST_TIMEOUT_SECONDS` at startup.
+- Logs only counts/status metrics and safe error classes; never logs recipients, tokens, decrypted payloads, channel access tokens, or provider credentials.
 - Stops polling and closes its pool within `SHUTDOWN_GRACE_SECONDS` on Ctrl+C/SIGTERM.
-
-The Worker has no messaging/CRM business job loop beyond the email outbox, invitation expiry, and retention maintenance required by this milestone.
 
 ## Run the dashboard and widget
 
@@ -224,10 +239,11 @@ The dashboard flow is real and English-only. Anonymous visitors to `/` see the p
 5. Use `/dashboard` and `/workspace/...` for Overview, Client Businesses, Teams/Team Memberships, Members, Invitations, and Supervisor assignments according to the server-returned role and permissions.
 6. Create an invitation as Owner/Administrator, open its Mailpit link at `/accept-invitation` (or sign in with an existing invited account), and accept. Scope and role constraints apply as documented in [`../architecture/step-03-workspace-and-access.md`](../architecture/step-03-workspace-and-access.md).
 7. Use `/forgot-password` and `/reset-password` to exercise recovery; old sessions are revoked after reset.
+8. As Owner/Administrator use `/channels` to create/configure/activate Website Chat and direct Meta WhatsApp Cloud API connections (including safe one-time activation code display and confirmed disconnect). Use `/inbox` and `/routing-exceptions` as appropriate for the signed-in role. Local webhook simulation and deterministic provider commands are in [`step-04-channel-setup-and-simulation.md`](step-04-channel-setup-and-simulation.md).
 
 If the API is temporarily unavailable or returns `503` while restoring `/me`, the dashboard preserves the current route/authenticated state where available and shows a retryable recovery panel instead of treating the session as anonymous. Only HTTP `401` returns to sign-in.
 
-The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. Its language selection remains in-memory and resets on reload; the official OMICX symbol and Navy/Blue palette restyle preserves the bilingual behavior and tests.
+The widget starts in English, can switch to Arabic (`العربية`) using the language buttons, and updates `lang`, `dir="rtl"`, and translated UI text. The widget is now connected to the Step 04 public API: it stores visitor tokens only through the validated host bridge/first-party storage, polls messages, shows a test-mode banner during activation, displays a generic unavailable state without leaking configuration for suspended/disconnected/inactive channels, and requires an explicit new chat after session expiry. Typing indicators, read receipts, attachments, offline forms, and business-hours automation remain intentionally excluded from V1.0.
 
 Official OMICX brand assets live in `frontend/apps/dashboard/public/brand/` and `frontend/apps/widget/public/brand/` as unchanged copies from the supplied official SVG package. Do not redraw or reformat them; design tokens, component rules, accessibility/motion expectations, and visual review criteria are documented in [`../design/brand-and-frontend-guidelines.md`](../design/brand-and-frontend-guidelines.md).
 
@@ -315,4 +331,7 @@ Never use broad cleanup commands that remove unrelated containers, volumes, or n
 - **Verification/reset/invitation email is missing**: confirm `omicx-worker` is running, check Mailpit at `http://127.0.0.1:8025`, and inspect Worker logs/outbox status. A key ID mismatch or exhausted retries becomes a safe terminal failure; do not inspect or copy raw tokens into logs or issue reports.
 - **API fails startup with missing email payload key in production**: set explicit `EMAIL_PAYLOAD_ENCRYPTION_KEY_ID` and base64 32-byte `EMAIL_PAYLOAD_ENCRYPTION_KEY` for both API and Worker. Do not use development defaults in production.
 - **Authentication or invitation preview/accept returns `503` while `/health/ready` is `200`**: Redis is degraded. Restore Redis; do not disable rate limiting to work around the outage.
-- **Employee action returns `403` or `409`**: check the server-returned role/permissions and conflict code. Examples: `last_active_owner`, `scope_conflict`, `supervisor_cannot_join_team`, `invitation_email_occupied`, `organization_exists`. The UI explains these errors; resolve scope conflicts rather than retrying blindly.
+- **Employee action returns `403` or `409`**: check the server-returned role/permissions and conflict code. Examples: `last_active_owner`, `scope_conflict`, `supervisor_cannot_join_team`, `invitation_email_occupied`, `organization_exists`, `conversation_claim_forbidden`, `invalid_conversation_handler`, `reply_window_closed`, `channel_disconnected`. The UI explains these errors; resolve scope conflicts rather than retrying blindly.
+- **WhatsApp webhook signature fails locally**: confirm the HMAC is computed over the exact raw JSON bytes using `WHATSAPP_APP_SECRET` and sent as lowercase `sha256=<hex>` in `X-Hub-Signature-256`; do not pretty-print or re-encode the body between signing and sending. See the signed helper in `step-04-channel-setup-and-simulation.md`.
+- **WhatsApp replies remain queued or fail in simulated mode**: confirm `omicx-worker` is running and `WHATSAPP_PROVIDER_MODE=simulated` (development only). Use `[sim:reject]`, `[sim:retry]`, or `[sim:ambiguous]` prefixes to exercise failed/retryable/ambiguous outcomes; remove the prefix for normal acceptance. Never use simulated mode in production.
+- **Channel key or webhook configuration fails production startup**: set explicit `CHANNEL_CREDENTIALS_KEY_ID`, base64 32-byte `CHANNEL_CREDENTIALS_KEY`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, and `WHATSAPP_PROVIDER_MODE=meta` in the deployment secret configuration; do not use development defaults.

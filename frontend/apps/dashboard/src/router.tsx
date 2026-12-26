@@ -16,6 +16,12 @@ import {
   ResetPasswordPage,
   VerifyEmailPage,
 } from './pages/auth';
+import {
+  ChannelsPage,
+  ConversationDetailPage,
+  InboxPage,
+  RoutingExceptionsPage,
+} from './pages/channels-inbox';
 import { DashboardPage } from './pages/dashboard';
 import { DocsPage } from './pages/docs';
 import { LandingPage } from './pages/landing';
@@ -114,6 +120,10 @@ export const appRoutes: RouteObject[] = [
               { path: '/workspace/members', element: <MembersPage /> },
               { path: '/workspace/invitations', element: <InvitationsPage /> },
               { path: '/workspace/supervisors', element: <SupervisorsPage /> },
+              { path: '/inbox', element: <InboxPage /> },
+              { path: '/inbox/:conversationId', element: <ConversationDetailPage /> },
+              { path: '/channels', element: <ChannelsPage /> },
+              { path: '/routing-exceptions', element: <RoutingExceptionsPage /> },
             ],
           },
         ],

@@ -2,12 +2,18 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use omicx_api::channels::credentials::ChannelCredentialCipher;
+use omicx_api::channels::meta::{MetaCloudProvider, SimulatedWhatsAppProvider, WhatsAppProvider};
+use omicx_api::channels::worker::{
+    fail_ineligible_queued_outbound, process_whatsapp_outbound_batch, purge_expired_test_content,
+    reap_expired_outbound_leases,
+};
 use omicx_api::email::{EmailSender, SmtpEmailSender};
 use omicx_api::outbox::{
     OutboxCipher, outbox_counts_by_status, process_outbox_batch, run_outbox_maintenance,
 };
 use omicx_runtime::cache::{Cache, CacheHealth};
-use omicx_runtime::config::{RuntimeConfig, WorkerConfig};
+use omicx_runtime::config::{RuntimeConfig, WhatsAppProviderMode, WorkerConfig};
 use omicx_runtime::database;
 use omicx_runtime::errors::RuntimeError;
 use sqlx::PgPool;
@@ -51,6 +57,22 @@ impl Worker {
                 .map_err(|_| RuntimeError::Startup("email sender configuration is invalid"))?,
         );
         let cipher = Arc::new(OutboxCipher::from_config(&config.email_payload_key));
+        let channel_cipher = Arc::new(ChannelCredentialCipher::from_config(
+            &config.channel_credential_key,
+        ));
+        let whatsapp_provider: Arc<dyn WhatsAppProvider> = match config.whatsapp_provider_mode {
+            WhatsAppProviderMode::Simulated => Arc::new(SimulatedWhatsAppProvider),
+            WhatsAppProviderMode::Meta => Arc::new(
+                MetaCloudProvider::new(
+                    &config.whatsapp.graph_api_version,
+                    Duration::from_secs(config.whatsapp_request_timeout_seconds),
+                )
+                .map_err(RuntimeError::Startup)?,
+            ),
+        };
+        let whatsapp_batch_size = i32::try_from(config.whatsapp_outbound_batch_size).unwrap_or(10);
+        let whatsapp_lease_seconds =
+            i32::try_from(config.whatsapp_outbound_lease_seconds).unwrap_or(60);
         let worker_id = format!(
             "worker-{}-{}",
             std::process::id(),
@@ -98,8 +120,71 @@ impl Worker {
                             }
                         }
 
+                        match reap_expired_outbound_leases(&task_pool).await {
+                            Ok(reaped) if reaped > 0 => {
+                                tracing::warn!(
+                                    reaped,
+                                    "expired outbound leases marked Delivery Unknown"
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(error = %error, "outbound lease reaping failed");
+                            }
+                        }
+                        match fail_ineligible_queued_outbound(&task_pool).await {
+                            Ok(failed) if failed > 0 => {
+                                tracing::info!(
+                                    failed,
+                                    "ineligible queued outbound messages marked failed"
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(error = %error, "ineligible outbound queue sweep failed");
+                            }
+                        }
+                        match process_whatsapp_outbound_batch(
+                            &task_pool,
+                            whatsapp_provider.as_ref(),
+                            &channel_cipher,
+                            &worker_id,
+                            whatsapp_lease_seconds,
+                            whatsapp_batch_size,
+                        )
+                        .await
+                        {
+                            Ok(stats) if stats.claimed > 0 => {
+                                tracing::info!(
+                                    claimed = stats.claimed,
+                                    accepted = stats.accepted,
+                                    retry_scheduled = stats.retry_scheduled,
+                                    failed = stats.failed,
+                                    delivery_unknown = stats.delivery_unknown,
+                                    errors = stats.errors,
+                                    "WhatsApp outbound batch processed"
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(error = %error, "WhatsApp outbound batch failed");
+                            }
+                        }
+
                         tick = tick.wrapping_add(1);
                         if tick == 1 || tick.is_multiple_of(10) {
+                            match purge_expired_test_content(&task_pool).await {
+                                Ok(purged) if purged > 0 => {
+                                    tracing::info!(
+                                        purged,
+                                        "expired activation-test content purged"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    tracing::warn!(error = %error, "test content purge failed");
+                                }
+                            }
                             match run_outbox_maintenance(&task_pool, retention_days).await {
                                 Ok((expired, deleted)) if expired > 0 || deleted > 0 => {
                                     tracing::info!(

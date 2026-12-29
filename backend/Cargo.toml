@@ -17,9 +17,10 @@ publish = false
 aes-gcm = "=0.10.3"
 argon2 = "=0.5.3"
 async-trait = "=0.1.92"
-axum = "=0.8.9"
+axum = { version = "=0.8.9", features = ["ws"] }
 base64 = "=0.22.1"
 dotenvy = "=0.15.7"
+futures-util = "=0.3.34"
 lettre = { version = "=0.11.26", default-features = false, features = ["builder", "rustls-tls", "smtp-transport"] }
 rand_core = { version = "=0.6.4", features = ["getrandom"] }
 redis = { version = "=1.8.5", default-features = false, features = ["script", "tokio-comp", "tokio-rustls-comp"] }

@@ -25,11 +25,15 @@ import type {
   LoginData,
   LoginRequest,
   LogoutData,
+  MarkAllReadResponse,
   MeData,
   MembershipResponse,
   MembershipRole,
   MembershipState,
   MessageResponse,
+  NotificationListResponse,
+  NotificationResponse,
+  RealtimeSyncResponse,
   RegisterRequest,
   ResendVerificationRequest,
   ResetPasswordRequest,
@@ -43,6 +47,7 @@ import type {
   TeamMembershipResponse,
   TeamResponse,
   TransferConversationRequest,
+  UnreadCountResponse,
   UpdateChannelRequest,
   UpdateClientBusinessRequest,
   UpdateMembershipRoleRequest,
@@ -473,4 +478,52 @@ export function skipOutboundMessage(
 
 export function listRoutingExceptions(): Promise<RoutingExceptionResponse[]> {
   return request<RoutingExceptionResponse[]>(API_ROUTES.routingExceptions);
+}
+
+export interface NotificationListQuery {
+  limit?: number;
+  unread_only?: boolean;
+  before_notification_id?: string;
+}
+
+export function listNotifications(
+  query: NotificationListQuery = {},
+): Promise<NotificationListResponse> {
+  const params = new URLSearchParams();
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.unread_only !== undefined) params.set('unread_only', String(query.unread_only));
+  if (query.before_notification_id !== undefined) {
+    params.set('before_notification_id', query.before_notification_id);
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  return request<NotificationListResponse>(`${API_ROUTES.notifications}${suffix}`);
+}
+
+export function getUnreadNotificationCount(): Promise<UnreadCountResponse> {
+  return request<UnreadCountResponse>(API_ROUTES.notificationsUnreadCount);
+}
+
+export function markNotificationRead(notificationId: string): Promise<NotificationResponse> {
+  return post<NotificationResponse>(
+    `${API_ROUTES.notifications}/${encodeURIComponent(notificationId)}/read`,
+  );
+}
+
+export function markAllNotificationsRead(): Promise<MarkAllReadResponse> {
+  return post<MarkAllReadResponse>(API_ROUTES.notificationsReadAll);
+}
+
+export interface RealtimeEventsQuery {
+  after_sequence?: number;
+  limit?: number;
+}
+
+export function listRealtimeEvents(query: RealtimeEventsQuery = {}): Promise<RealtimeSyncResponse> {
+  const params = new URLSearchParams();
+  if (query.after_sequence !== undefined) {
+    params.set('after_sequence', String(query.after_sequence));
+  }
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const suffix = params.size > 0 ? `?${params.toString()}` : '';
+  return request<RealtimeSyncResponse>(`${API_ROUTES.realtimeEvents}${suffix}`);
 }

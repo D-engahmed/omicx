@@ -63,10 +63,52 @@ async fn openapi_endpoint_matches_committed_contract() {
         "/api/v1/public/website-chat/{public_id}/bootstrap",
         "/api/v1/public/website-chat/{public_id}/session",
         "/api/v1/public/website-chat/{public_id}/messages",
+        "/api/v1/public/website-chat/{public_id}/realtime-ticket",
+        "/api/v1/public/website-chat/realtime",
+        "/api/v1/notifications",
+        "/api/v1/notifications/unread-count",
+        "/api/v1/notifications/{notification_id}/read",
+        "/api/v1/notifications/read-all",
+        "/api/v1/realtime/events",
+        "/api/v1/realtime/health",
+        "/api/v1/realtime/ws",
         "/api/v1/webhooks/whatsapp",
     ] {
         assert!(served["paths"][path].is_object(), "missing path {path}");
     }
     assert!(served["paths"].get("/api/v1/openapi.json").is_none());
     assert!(served["components"]["securitySchemes"]["cookieAuth"].is_object());
+
+    // Regression for AUD-05-01: `/me` permissions must be documented from the
+    // same canonical permission vocabulary the server authorizes against.
+    let permission_enum = served["components"]["schemas"]["Permission"]["enum"]
+        .as_array()
+        .expect("Permission schema should expose an enum");
+    let permission_values = permission_enum
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    for required in [
+        "view_workspace",
+        "view_channels",
+        "manage_channels",
+        "view_inbox",
+        "view_routing_exceptions",
+    ] {
+        assert!(
+            permission_values.contains(&required),
+            "Permission OpenAPI schema is missing {required}"
+        );
+    }
+    let me_permissions =
+        &served["components"]["schemas"]["MeResponse"]["properties"]["permissions"];
+    assert!(
+        me_permissions.is_object(),
+        "MeResponse.permissions schema missing"
+    );
+    let me_schema = me_permissions.to_string();
+    assert!(
+        me_schema.contains("Permission"),
+        "MeResponse.permissions must reference the canonical Permission schema: {me_schema}"
+    );
 }

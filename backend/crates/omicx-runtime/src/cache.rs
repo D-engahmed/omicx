@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use redis::Client;
-use redis::aio::MultiplexedConnection;
+use redis::aio::{MultiplexedConnection, PubSub};
 use thiserror::Error;
 use tokio::sync::Mutex;
 
@@ -133,6 +133,55 @@ impl Cache {
                 self.clear_connection().await;
                 Err(CacheError::Unavailable)
             }
+        }
+    }
+
+    /// Ephemeral wake-up publish. Callers must treat failure as a degraded
+    /// notification path; durable PostgreSQL state remains authoritative.
+    pub async fn publish(&self, channel: &str, payload: &str) -> Result<u64, CacheError> {
+        let operation = async {
+            let mut connection = self.connection().await?;
+            redis::cmd("PUBLISH")
+                .arg(channel)
+                .arg(payload)
+                .query_async::<u64>(&mut connection)
+                .await
+                .map_err(|_| CacheError::Unavailable)
+        };
+
+        match tokio::time::timeout(self.timeout, operation).await {
+            Ok(Ok(count)) => Ok(count),
+            Ok(Err(error)) => {
+                self.clear_connection().await;
+                Err(error)
+            }
+            Err(_) => {
+                self.clear_connection().await;
+                Err(CacheError::Unavailable)
+            }
+        }
+    }
+
+    /// Opens a dedicated Redis Pub/Sub connection and subscribes to one
+    /// wake-up channel. Wake payloads contain only opaque identifiers.
+    pub async fn subscribe(&self, channel: &str) -> Result<PubSub, CacheError> {
+        let client = self.client.clone();
+        let operation = async move {
+            let mut pubsub = client
+                .get_async_pubsub()
+                .await
+                .map_err(|_| CacheError::Unavailable)?;
+            pubsub
+                .subscribe(channel)
+                .await
+                .map_err(|_| CacheError::Unavailable)?;
+            Ok::<PubSub, CacheError>(pubsub)
+        };
+
+        match tokio::time::timeout(self.timeout, operation).await {
+            Ok(Ok(pubsub)) => Ok(pubsub),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(CacheError::Unavailable),
         }
     }
 }

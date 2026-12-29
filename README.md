@@ -1,6 +1,6 @@
 # OMICX
 
-OMICX is a multi-tenant customer support and business messaging platform. This repository contains the Step 01 foundation plus the Step 02 identity/security remediation, Step 03 Organization Workspace and Access Management milestone, and the Step 04 Channels and Conversation Core vertical slice: a runnable Rust/Axum API, a Rust Worker, an explicit migration binary, a React/TypeScript staff dashboard with an anonymous landing page, searchable public documentation, channel administration, and an operational inbox, the connected bilingual Website Chat widget with host loader, official OMICX brand assets, local PostgreSQL/Redis/Mailpit infrastructure, automated tests, and CI.
+OMICX is a multi-tenant customer support and business messaging platform. This repository contains the Step 01 foundation plus the Step 02 identity/security remediation, Step 03 Organization Workspace and Access Management milestone, Step 04 Channels and Conversation Core vertical slice, and Step 05 Realtime Notifications and Website Chat Delivery: a runnable Rust/Axum API, a Rust Worker, an explicit migration binary, a React/TypeScript staff dashboard with an anonymous landing page, searchable public documentation, channel administration, an operational inbox with a Notification center and durable realtime updates, the connected bilingual Website Chat widget with host loader and realtime message delivery, official OMICX brand assets, local PostgreSQL/Redis/Mailpit infrastructure, automated tests, and CI.
 
 Product requirements and architecture decisions live in [`docs/PRD.md`](docs/PRD.md), [`docs/GLOSSARY.md`](docs/GLOSSARY.md), and the canonical decision log in [`docs/adr/`](docs/adr/README.md). Implementation and audit evidence live in:
 
@@ -9,12 +9,17 @@ Product requirements and architecture decisions live in [`docs/PRD.md`](docs/PRD
 - [`docs/architecture/step-03-workspace-and-access.md`](docs/architecture/step-03-workspace-and-access.md)
 - [`docs/architecture/step-04-channels-conversation-core.md`](docs/architecture/step-04-channels-conversation-core.md)
 - [`docs/architecture/step-04-gap-matrix.md`](docs/architecture/step-04-gap-matrix.md)
+- [`docs/architecture/step-05-realtime-notifications.md`](docs/architecture/step-05-realtime-notifications.md)
+- [`docs/architecture/step-05-gap-matrix.md`](docs/architecture/step-05-gap-matrix.md)
 - [`docs/security/repository-hardening.md`](docs/security/repository-hardening.md)
 - [`docs/security/step-04-audit-and-threat-model.md`](docs/security/step-04-audit-and-threat-model.md)
+- [`docs/security/step-05-audit-and-threat-model.md`](docs/security/step-05-audit-and-threat-model.md)
 - [`docs/development/step-04-channel-setup-and-simulation.md`](docs/development/step-04-channel-setup-and-simulation.md)
+- [`docs/development/step-05-realtime-local-testing.md`](docs/development/step-05-realtime-local-testing.md)
+- [`docs/development/skills-report-step-05.md`](docs/development/skills-report-step-05.md)
 - [`docs/design/brand-and-frontend-guidelines.md`](docs/design/brand-and-frontend-guidelines.md)
 
-The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this repository does not invent validation results or claim Step 04 completes the V1 freeze gate. Live Meta verification, BPO validation, and legal review remain external gates and are not claimed. Step 04 distinguishes locally implemented, locally tested, CI pending/verified, and externally unverified behavior.
+The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this repository does not invent validation results or claim Step 04/Step 05 completes the V1 freeze gate. Live Meta verification, BPO validation, and legal review remain external gates and are not claimed. Step 04/Step 05 distinguish locally implemented, locally tested, CI pending/verified, and externally unverified behavior.
 
 ## Implemented scope
 
@@ -56,6 +61,17 @@ The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this re
 - Operational English-only dashboard `/channels`, `/inbox`, `/inbox/:conversationId`, and `/routing-exceptions` pages with permission-aware actions, explicit confirmations for retry/resolve/disconnect, loading/empty/error states, and preserved OMICX brand/design tokens.
 - Forward-only migrations `0009`-`0013` (including the outbound-claim concurrency fix), regenerated OpenAPI contract and TypeScript client, Step 04 end-to-end/unit/UI tests, audit/threat-model/gap-matrix docs, local channel setup and webhook simulation guide, and safe development env placeholders.
 
+### Step 05 Realtime Notifications and Website Chat Delivery
+
+- Persisted per-Membership Notification inbox using the six PRD §5.7 categories (`conversation_queue`, `conversation_assigned`, `conversation_transferred`, `inbound_message`, `outbound_intervention`, `channel_health_failure`), unread count, idempotent mark-one/mark-all-read, Organization/Membership composite constraints, RLS/narrow grants, and identifier-only metadata with no message bodies, tokens, credentials, or PII.
+- ADR-0010 durable per-Membership realtime event streams with monotonic sequences written atomically with business changes, dedupe/idempotency constraints, cursor replay/pagination/gap detection/acknowledgement, seven-day event retention with explicit `resync_required`, and current authorization on every event/link.
+- Redis Pub/Sub used only for ephemeral wake-up IDs/sequences; Redis outages never lose durable Notifications/events. Worker pending-wake publishing, periodic PostgreSQL reconciliation, and authenticated safe realtime health telemetry recover missed wake-ups.
+- Staff WebSocket `/api/v1/realtime/ws` using the existing session cookie, exact Origin validation, current Membership/role/Team/Supervisor/Client-Business revalidation with `4401`/`4403` closes, bounded handshake/frame/timeout/connection limits, bounded/authorized scope hints, and no long-lived credentials in URLs.
+- Dashboard Notification center (bell/unread badge, inbox panel, loading/empty/error states, read/unread actions, authorized navigation, Inbox invalidation without full reload) and ADR-0010 multi-tab coordination (Web Locks leader, BroadcastChannel follower updates, IndexedDB shared cursor, safe failover, conservative tab-isolated fallback).
+- Website Chat realtime scoped to one authorized Conversation via short-lived single-use hashed tickets with exact host-origin equality, identifier-only `conversation_id`/`message_id` frames, canonical public-API message fetch/merge/dedupe/ordering, cursor recovery, translated English/Arabic RTL/LTR status, token expiry/resolved semantics, and bounded polling fallback; no typing indicators, read receipts, or attachments.
+- Forward-only migration `0014_step05_notifications_realtime.sql` with bounded, idempotent, concurrent-safe retention deleting only expired Notifications (90 days), realtime events (7 days), and expired visitor tickets using database time, run by the existing Worker loop. Full ADR-0011 scheduler is not implemented.
+- Regenerated OpenAPI contract/TypeScript client, Step 05 backend integration/WebSocket/Redis-outage/retention tests, dashboard/widget realtime tests, architecture/security/local-testing/skills/gap-matrix docs, and a non-blocking baseline audit remediation (`AUD-05-01`: canonical `Permission::ALL` and `/me` projection).
+
 ### Brand and frontend guidelines
 
 - The official OMICX SVG package is the sole source for logo, symbol, favicon, and app-icon assets; assets are copied unchanged and never redrawn. Only runtime assets are committed; reference archives are not tracked.
@@ -65,7 +81,7 @@ The PRD product validation gate remains **NOT PROVIDED / NOT VERIFIED**; this re
 ### Out of scope / deferred
 
 - Deferred from Step 03: Client Business/Team archive and restore transitions and archive-dependent constraints, multi-Organization occupying Memberships or Organization switching, email changes, account deletion/export, SSO/MFA/passkeys, and bulk/custom-duration invitations.
-- Out of scope for V1.0 and intentionally absent: Instagram, Messenger, email, SMS, voice, BSPs, Embedded Signup, templates/campaigns, AI/chatbots/workflow automation, billing, client portal, attachments, typing indicators, read receipts, offline forms, business-hours automation, round-robin assignment, Routing Exception replay, Visitor-to-Customer handoff, customer timeline, platform-admin features, and tenant impersonation.
+- Out of scope for V1.0 and intentionally absent: Instagram, Messenger, email, SMS, voice, BSPs, Embedded Signup, templates/campaigns, AI/chatbots/workflow automation, billing/Paymam, client portal, attachments, typing indicators/read receipts/presence, offline forms, business-hours automation, round-robin assignment, Routing Exception replay, Visitor-to-Customer handoff, customer timeline, platform-admin features, tenant impersonation, push/sound/email/SMS/digest notifications, and Notification preferences.
 - Production application Dockerfiles/deployment packaging, live Meta verification, BPO validation, and legal review are not part of this repository milestone and are not claimed.
 
 ## Pinned technology versions
@@ -162,7 +178,7 @@ Invoke-RestMethod http://127.0.0.1:8080/health/live
 Invoke-RestMethod http://127.0.0.1:8080/health/ready
 ```
 
-Detailed setup, environment variables, encrypted outbox/channel key handling, ports, role provisioning, migration flow, and the identity/workspace walkthrough: [`docs/development/local-development.md`](docs/development/local-development.md). Step 04 channel setup, local seed scenario, webhook simulation, safe credential guidance, and the deterministic provider harness: [`docs/development/step-04-channel-setup-and-simulation.md`](docs/development/step-04-channel-setup-and-simulation.md).
+Detailed setup, environment variables, encrypted outbox/channel key handling, ports, role provisioning, migration flow, and the identity/workspace walkthrough: [`docs/development/local-development.md`](docs/development/local-development.md). Step 04 channel setup, local seed scenario, webhook simulation, safe credential guidance, and the deterministic provider harness: [`docs/development/step-04-channel-setup-and-simulation.md`](docs/development/step-04-channel-setup-and-simulation.md). Step 05 realtime/notification local testing, Redis-outage recovery, multi-tab, Website Chat realtime, and bounded-retention checks: [`docs/development/step-05-realtime-local-testing.md`](docs/development/step-05-realtime-local-testing.md).
 
 ## Verification
 

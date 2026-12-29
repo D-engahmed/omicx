@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { createMemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -124,6 +124,9 @@ describe('OMICX identity and organization dashboard', () => {
           body: { account: verifiedAccount, membership: activeMembership },
         };
       }
+      if (request.path === '/api/v1/notifications?limit=50') {
+        return { status: 200, body: { notifications: [], unread_count: 0 } };
+      }
       return undefined;
     });
 
@@ -135,9 +138,14 @@ describe('OMICX identity and organization dashboard', () => {
     expect(screen.getAllByText('owner@example.com').length).toBeGreaterThan(0);
     expect(screen.getByText('Owner')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
+    await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[0]).toMatchObject({
       path: '/api/v1/me',
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    expect(requests[1]).toMatchObject({
+      path: '/api/v1/notifications?limit=50',
       method: 'GET',
       credentials: 'same-origin',
     });

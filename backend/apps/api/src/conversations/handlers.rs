@@ -19,6 +19,10 @@ use crate::conversations::{
 };
 use crate::error::ApiError;
 use crate::identity::begin_user_transaction;
+use crate::realtime::{
+    publish_pending_wakeups_best_effort, publish_visitor_wake_best_effort,
+    publish_visitor_wake_for_conversation_best_effort,
+};
 
 const CONVERSATION_SELECT_LIST_SQL: &str = "SELECT
     c.id,
@@ -801,6 +805,7 @@ pub async fn claim_conversation(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
     Ok(Json(conversation))
 }
 
@@ -876,6 +881,7 @@ pub async fn assign_conversation(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
     Ok(Json(conversation))
 }
 
@@ -909,6 +915,7 @@ pub async fn return_conversation_to_queue(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
     Ok(Json(conversation))
 }
 
@@ -984,6 +991,7 @@ pub async fn transfer_conversation(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
     Ok(Json(conversation))
 }
 
@@ -1026,6 +1034,13 @@ pub async fn set_conversation_status(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
+    publish_visitor_wake_for_conversation_best_effort(
+        &state.database,
+        &state.cache,
+        conversation_id,
+    )
+    .await;
     Ok(Json(conversation))
 }
 
@@ -1059,11 +1074,21 @@ pub async fn send_conversation_reply(
         .fetch_one(&mut *transaction)
         .await
         .map_err(map_channel_error)?;
+    let website_chat_visitor: Option<Uuid> =
+        sqlx::query_scalar("SELECT app_conversation_website_visitor($1)")
+            .bind(conversation_id)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(map_channel_error)?;
     let message = load_message(&mut transaction, conversation_id, message_id).await?;
     transaction
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
+    if website_chat_visitor.is_some() {
+        publish_visitor_wake_best_effort(&state.cache, conversation_id, message_id).await;
+    }
     Ok((StatusCode::CREATED, Json(message)))
 }
 
@@ -1101,6 +1126,7 @@ pub async fn retry_outbound_message(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
     Ok(Json(message))
 }
 
@@ -1138,6 +1164,7 @@ pub async fn skip_outbound_message(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
     Ok(Json(message))
 }
 

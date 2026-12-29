@@ -10,7 +10,10 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/health': 'http://127.0.0.1:8080',
-      '/api': 'http://127.0.0.1:8080',
+      '/api': {
+        target: 'http://127.0.0.1:8080',
+        ws: true,
+      },
     },
   },
   preview: {

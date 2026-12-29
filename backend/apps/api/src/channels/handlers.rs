@@ -28,9 +28,14 @@ use crate::channels::{
     StartVerificationResponse, UpdateChannelRequest, VISITOR_TOKEN_HEADER, compute_health,
     map_channel_error,
 };
+use crate::crypto::{generate_opaque_token, sha256_base64};
 use crate::error::ApiError;
 use crate::identity::begin_user_transaction;
 use crate::rate_limit::{RateLimitAction, enforce_rate_limit};
+use crate::realtime::{
+    WebsiteChatRealtimeTicketResponse, publish_pending_wakeups_best_effort,
+    publish_visitor_wake_best_effort,
+};
 
 async fn enforce_public_rate_limit(
     state: &AppState,
@@ -608,6 +613,7 @@ pub async fn suspend_channel(
         .commit()
         .await
         .map_err(|_| ApiError::internal())?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
     Ok(Json(response))
 }
 
@@ -1099,6 +1105,69 @@ struct PublicSendRow {
 
 #[utoipa::path(
     post,
+    path = "/api/v1/public/website-chat/{public_id}/realtime-ticket",
+    tag = "public-website-chat",
+    params(
+        ("public_id" = Uuid, Path, description = "Public Website Chat connection identifier"),
+        ("X-OMICX-Host-Origin" = String, Header, description = "Top-level host page origin"),
+        ("X-OMICX-Visitor-Token" = String, Header, description = "Opaque Visitor Token")
+    ),
+    responses(
+        (status = 200, description = "Short-lived single-use Visitor WebSocket ticket", body = WebsiteChatRealtimeTicketResponse),
+        (status = 401, description = "Invalid or expired Visitor Token", body = crate::error::ErrorResponse),
+        (status = 403, description = "Host origin rejected", body = crate::error::ErrorResponse),
+        (status = 409, description = "Website Chat unavailable", body = crate::error::ErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = crate::error::ErrorResponse),
+        (status = 503, description = "Service temporarily unavailable", body = crate::error::ErrorResponse)
+    )
+)]
+pub async fn public_widget_realtime_ticket(
+    State(state): State<AppState>,
+    Path(public_id): Path<Uuid>,
+    ConnectInfo(connect_info): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Result<Json<WebsiteChatRealtimeTicketResponse>, ApiError> {
+    let token_hash_for_limit = headers
+        .get(VISITOR_TOKEN_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| is_valid_visitor_token_shape(value))
+        .map(hash_visitor_token);
+    enforce_public_rate_limit(
+        &state,
+        RateLimitAction::WebsiteChatRealtimeTicket,
+        public_id,
+        token_hash_for_limit.as_deref(),
+        &connect_info,
+    )
+    .await?;
+    let host_origin = host_origin_header(&headers)?;
+    let token = visitor_token_header(&headers)?;
+    let token_hash = hash_visitor_token(&token);
+    let ticket = generate_opaque_token();
+    let ticket_hash = sha256_base64(&ticket);
+
+    let (_ticket_id, expires_at): (Uuid, String) = sqlx::query_as(
+        "SELECT ticket_id,
+                to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+         FROM website_chat_issue_realtime_ticket($1, $2, $3, $4)",
+    )
+    .bind(public_id)
+    .bind(&host_origin)
+    .bind(&token_hash)
+    .bind(&ticket_hash)
+    .fetch_one(&state.database)
+    .await
+    .map_err(map_channel_error)?;
+
+    Ok(Json(WebsiteChatRealtimeTicketResponse {
+        ticket,
+        expires_at,
+    }))
+}
+
+#[utoipa::path(
+    post,
     path = "/api/v1/public/website-chat/{public_id}/messages",
     tag = "public-website-chat",
     params(
@@ -1155,6 +1224,8 @@ pub async fn public_widget_send_message(
     .fetch_one(&state.database)
     .await
     .map_err(map_channel_error)?;
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
+    publish_visitor_wake_best_effort(&state.cache, row.conversation_id, row.message_id).await;
 
     Ok((
         StatusCode::CREATED,

@@ -306,6 +306,13 @@ export interface LoginRequest {
   password: string;
 }
 
+export interface MarkAllReadResponse {
+  /** @format int64 */
+  unread_count: number;
+  /** @format int64 */
+  updated: number;
+}
+
 export interface MeResponse {
   account: AccountSummary;
   membership?: MembershipSummary | null;
@@ -364,6 +371,25 @@ export interface MessageResponse {
   read_at?: string | null;
   sent_at?: string | null;
   updated_at: string;
+}
+
+export interface NotificationListResponse {
+  notifications: NotificationResponse[];
+  /** @format int64 */
+  unread_count: number;
+}
+
+export interface NotificationResponse {
+  created_at: string;
+  /** @format uuid */
+  entity_id: string;
+  entity_type: string;
+  /** @format uuid */
+  id: string;
+  is_read: boolean;
+  metadata: any;
+  notification_type: string;
+  read_at?: string | null;
 }
 
 export interface OrganizationBootstrapResponse {
@@ -468,6 +494,50 @@ export interface ReadinessChecks {
 export interface ReadyResponse {
   checks: ReadinessChecks;
   status: string;
+}
+
+export interface RealtimeEventResponse {
+  created_at: string;
+  /** @format uuid */
+  entity_id: string;
+  entity_type: string;
+  /** @format int64 */
+  entity_version?: number | null;
+  /** @format uuid */
+  event_id: string;
+  event_type: string;
+  /** @format uuid */
+  organization_id: string;
+  payload: any;
+  /** @format int64 */
+  sequence: number;
+}
+
+export interface RealtimeHealthResponse {
+  /**
+   * @format int64
+   * @min 0
+   */
+  active_connections: number;
+  durable_store: string;
+  /** @format int64 */
+  oldest_pending_seconds: number;
+  /** @format int64 */
+  pending_wakeups: number;
+  /**
+   * @format int64
+   * @min 0
+   */
+  total_connections_opened: number;
+  wake_transport: string;
+}
+
+export interface RealtimeSyncResponse {
+  events: RealtimeEventResponse[];
+  has_more: boolean;
+  /** @format int64 */
+  high_watermark: number;
+  resync_required: boolean;
 }
 
 export interface RegisterRequest {
@@ -580,6 +650,11 @@ export interface TransferableTeamResponse {
   name: string;
 }
 
+export interface UnreadCountResponse {
+  /** @format int64 */
+  unread_count: number;
+}
+
 export interface UpdateChannelRequest {
   /** @format uuid */
   default_team_id: string;
@@ -624,6 +699,18 @@ export interface WebhookAckResponse {
    */
   routing_exceptions: number;
   status: string;
+}
+
+export interface WebsiteChatRealtimeEventResponse {
+  /** @format uuid */
+  conversation_id: string;
+  /** @format uuid */
+  message_id: string;
+}
+
+export interface WebsiteChatRealtimeTicketResponse {
+  expires_at: string;
+  ticket: string;
 }
 
 export interface WorkspaceOverviewResponse {
@@ -829,9 +916,27 @@ export type UpdateMembershipStateData = MembershipResponse;
 
 export type UpdateMembershipStateError = ErrorResponse;
 
+export type ListNotificationsData = NotificationListResponse;
+
+export type ListNotificationsError = ErrorResponse;
+
+export type MarkAllNotificationsReadData = MarkAllReadResponse;
+
+export type MarkAllNotificationsReadError = ErrorResponse;
+
+export type NotificationUnreadCountData = UnreadCountResponse;
+
+export type NotificationUnreadCountError = ErrorResponse;
+
+export type MarkNotificationReadData = NotificationResponse;
+
+export type MarkNotificationReadError = ErrorResponse;
+
 export type CreateOrganizationData = OrganizationBootstrapResponse;
 
 export type CreateOrganizationError = ErrorResponse;
+
+export type VisitorRealtimeWsError = ErrorResponse;
 
 export type PublicWidgetBootstrapData = PublicWidgetBootstrapResponse;
 
@@ -845,9 +950,23 @@ export type PublicWidgetSendMessageData = PublicWidgetSendMessageResponse;
 
 export type PublicWidgetSendMessageError = ErrorResponse;
 
+export type PublicWidgetRealtimeTicketData = WebsiteChatRealtimeTicketResponse;
+
+export type PublicWidgetRealtimeTicketError = ErrorResponse;
+
 export type PublicWidgetSessionData = PublicWidgetSessionResponse;
 
 export type PublicWidgetSessionError = ErrorResponse;
+
+export type GetRealtimeEventsData = RealtimeSyncResponse;
+
+export type GetRealtimeEventsError = ErrorResponse;
+
+export type RealtimeHealthData = RealtimeHealthResponse;
+
+export type RealtimeHealthError = ErrorResponse;
+
+export type StaffRealtimeWsError = ErrorResponse;
 
 export type ListRoutingExceptionsData = RoutingExceptionResponse[];
 
@@ -1834,6 +1953,85 @@ export namespace Api {
 
   /**
    * No description
+   * @tags notifications
+   * @name ListNotifications
+   * @request GET:/api/v1/notifications
+   * @secure
+   */
+  export namespace ListNotifications {
+    export type RequestParams = {};
+    export type RequestQuery = {
+      /**
+       * Page size between 1 and 200, default 100
+       * @format int64
+       */
+      limit?: number;
+      /** Return only unread Notifications */
+      unread_only?: boolean;
+      /**
+       * Keyset pagination cursor
+       * @format uuid
+       */
+      before_notification_id?: string;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = ListNotificationsData;
+  }
+
+  /**
+   * No description
+   * @tags notifications
+   * @name MarkAllNotificationsRead
+   * @request POST:/api/v1/notifications/read-all
+   * @secure
+   */
+  export namespace MarkAllNotificationsRead {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = MarkAllNotificationsReadData;
+  }
+
+  /**
+   * No description
+   * @tags notifications
+   * @name NotificationUnreadCount
+   * @request GET:/api/v1/notifications/unread-count
+   * @secure
+   */
+  export namespace NotificationUnreadCount {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = NotificationUnreadCountData;
+  }
+
+  /**
+   * No description
+   * @tags notifications
+   * @name MarkNotificationRead
+   * @request POST:/api/v1/notifications/{notification_id}/read
+   * @secure
+   */
+  export namespace MarkNotificationRead {
+    export type RequestParams = {
+      /**
+       * Notification identifier
+       * @format uuid
+       */
+      notificationId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = MarkNotificationReadData;
+  }
+
+  /**
+   * No description
    * @tags organizations
    * @name CreateOrganization
    * @summary Creates the authenticated user's initial BPO Organization and Owner Membership atomically. Owner identity and role are never read from the body.
@@ -1846,6 +2044,23 @@ export namespace Api {
     export type RequestBody = CreateOrganizationRequest;
     export type RequestHeaders = {};
     export type ResponseBody = CreateOrganizationData;
+  }
+
+  /**
+   * No description
+   * @tags public-website-chat
+   * @name VisitorRealtimeWs
+   * @request GET:/api/v1/public/website-chat/realtime
+   */
+  export namespace VisitorRealtimeWs {
+    export type RequestParams = {};
+    export type RequestQuery = {
+      /** Short-lived single-use Visitor WebSocket ticket */
+      ticket: string;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = any;
   }
 
   /**
@@ -1930,6 +2145,31 @@ export namespace Api {
   /**
    * No description
    * @tags public-website-chat
+   * @name PublicWidgetRealtimeTicket
+   * @request POST:/api/v1/public/website-chat/{public_id}/realtime-ticket
+   */
+  export namespace PublicWidgetRealtimeTicket {
+    export type RequestParams = {
+      /**
+       * Public Website Chat connection identifier
+       * @format uuid
+       */
+      publicId: string;
+    };
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {
+      /** Top-level host page origin */
+      "X-OMICX-Host-Origin": string;
+      /** Opaque Visitor Token */
+      "X-OMICX-Visitor-Token": string;
+    };
+    export type ResponseBody = PublicWidgetRealtimeTicketData;
+  }
+
+  /**
+   * No description
+   * @tags public-website-chat
    * @name PublicWidgetSession
    * @request POST:/api/v1/public/website-chat/{public_id}/session
    */
@@ -1948,6 +2188,62 @@ export namespace Api {
       "X-OMICX-Host-Origin": string;
     };
     export type ResponseBody = PublicWidgetSessionData;
+  }
+
+  /**
+   * No description
+   * @tags realtime
+   * @name GetRealtimeEvents
+   * @request GET:/api/v1/realtime/events
+   * @secure
+   */
+  export namespace GetRealtimeEvents {
+    export type RequestParams = {};
+    export type RequestQuery = {
+      /**
+       * Last processed per-Membership sequence; omit for resync_required
+       * @format int64
+       */
+      after_sequence?: number;
+      /**
+       * Maximum events (1-200, default 100)
+       * @format int64
+       */
+      limit?: number;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = GetRealtimeEventsData;
+  }
+
+  /**
+   * No description
+   * @tags realtime
+   * @name RealtimeHealth
+   * @request GET:/api/v1/realtime/health
+   * @secure
+   */
+  export namespace RealtimeHealth {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = RealtimeHealthData;
+  }
+
+  /**
+   * No description
+   * @tags realtime
+   * @name StaffRealtimeWs
+   * @request GET:/api/v1/realtime/ws
+   * @secure
+   */
+  export namespace StaffRealtimeWs {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = any;
   }
 
   /**

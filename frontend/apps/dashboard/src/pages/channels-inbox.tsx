@@ -38,6 +38,7 @@ import {
 } from '../api';
 import { useAuth } from '../auth';
 import { FieldError, FormError } from '../components';
+import { useRealtimeInvalidation } from '../realtime/RealtimeProvider';
 import { describeError } from '../validation';
 
 function PageHeader({
@@ -788,18 +789,28 @@ export function ChannelsPage() {
 
 export function InboxPage() {
   const [conversations, setConversations] = useState<ConversationResponse[]>([]);
+  const conversationsRef = useRef<ConversationResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  useRealtimeInvalidation((invalidation) => {
+    if (invalidation.inbox || invalidation.conversationIds.length > 0) {
+      setReloadKey((key) => key + 1);
+    }
+  });
+
   useEffect(() => {
     void reloadKey;
     let active = true;
-    setLoading(true);
+    if (conversationsRef.current.length === 0) setLoading(true);
     setError(null);
     void listConversations()
       .then((items) => {
-        if (active) setConversations(items);
+        if (active) {
+          conversationsRef.current = items;
+          setConversations(items);
+        }
       })
       .catch((caught: unknown) => {
         if (active) setError(describeChannelError(caught));
@@ -921,9 +932,17 @@ export function ConversationDetailPage() {
   useEffect(() => {
     loadedRef.current = false;
     void load();
-    const timer = window.setInterval(() => void load(), 5000);
+    const timer = window.setInterval(() => void load(), 30000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  useRealtimeInvalidation((invalidation) => {
+    if (!conversationId) return;
+    const relevant =
+      invalidation.conversationIds.includes(conversationId) ||
+      (invalidation.inbox && invalidation.conversationIds.length === 0);
+    if (relevant) void load();
+  });
 
   async function run(action: () => Promise<unknown>) {
     if (busy || !conversationId) return;

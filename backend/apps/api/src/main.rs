@@ -7,6 +7,7 @@ use omicx_api::channels::credentials::ChannelCredentialCipher;
 use omicx_api::email::{EmailSender, SmtpEmailSender};
 use omicx_api::identity::password::PasswordService;
 use omicx_api::outbox::OutboxCipher;
+use omicx_api::realtime::{RealtimeConfig, RealtimeState};
 use omicx_api::{AppState, build_router, serve_with_shutdown};
 use omicx_runtime::cache::{Cache, CacheHealth};
 use omicx_runtime::config::ApiConfig;
@@ -66,6 +67,19 @@ async fn run() -> Result<(), RuntimeError> {
         &config.channel_credential_key,
     ));
 
+    let realtime = Arc::new(RealtimeState::new(RealtimeConfig {
+        heartbeat_interval: Duration::from_secs(config.realtime_heartbeat_seconds),
+        idle_timeout: Duration::from_secs(config.realtime_idle_timeout_seconds),
+        reconcile_interval: Duration::from_secs(config.realtime_reconcile_interval_seconds),
+        handshake_timeout: Duration::from_secs(10),
+        max_connections: usize::try_from(config.realtime_max_connections).unwrap_or(1024),
+        max_connections_per_membership: usize::try_from(
+            config.realtime_max_connections_per_membership,
+        )
+        .unwrap_or(5),
+        max_visitor_connections_per_visitor: 3,
+    }));
+
     let state = AppState {
         database: pool.clone(),
         cache,
@@ -76,6 +90,7 @@ async fn run() -> Result<(), RuntimeError> {
         channel_credential_cipher,
         whatsapp_config: Arc::new(config.whatsapp.clone()),
         password_service,
+        realtime,
     };
     let app = build_router(state, &config.cors_allowed_origins);
 

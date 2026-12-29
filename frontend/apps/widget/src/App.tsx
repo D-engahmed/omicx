@@ -21,9 +21,15 @@ import i18n, { normalizeLocale } from './i18n';
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 const POLL_INTERVAL_MS = 4000;
+const REALTIME_RECONNECT_BASE_MS = 1000;
+const REALTIME_RECONNECT_MAX_MS = 15000;
+const REALTIME_HANDSHAKE_TIMEOUT_MS = 10000;
+const TICKET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Phase =
   'loading' | 'ready' | 'unavailable' | 'origin_rejected' | 'bridge_error' | 'error' | 'expired';
+type RealtimeMode = 'inactive' | 'connecting' | 'live' | 'fallback';
 
 interface PublicWidgetMessage {
   id: string;
@@ -61,6 +67,23 @@ interface PublicWidgetBootstrapResponse {
   welcome_message?: string | null;
   logo_url?: string | null;
   allowed_origins: string[];
+}
+
+interface PublicWidgetSendMessageResponse {
+  conversation_id: string;
+  conversation_status: string;
+  is_activation_test: boolean;
+  message: PublicWidgetMessage;
+}
+
+interface PublicWidgetRealtimeTicketResponse {
+  ticket: string;
+  expires_at: string;
+}
+
+interface PublicWidgetRealtimeEvent {
+  conversation_id: string;
+  message_id: string;
 }
 
 interface WidgetConfig {
@@ -104,6 +127,61 @@ function messageClass(message: PublicWidgetMessage): string {
   return message.direction === 'inbound' ? 'chat-message chat-message-visitor' : 'chat-message';
 }
 
+function messageTime(value: string): number {
+  const timestamp = Date.parse(value);
+  return Number.isNaN(timestamp) ? 0 : timestamp;
+}
+
+function mergeMessages(
+  current: PublicWidgetMessage[],
+  incoming: PublicWidgetMessage[],
+): PublicWidgetMessage[] {
+  const byId = new Map<string, PublicWidgetMessage>();
+  for (const message of current) byId.set(message.id, message);
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()].sort((left, right) => {
+    const difference = messageTime(left.created_at) - messageTime(right.created_at);
+    if (difference !== 0) return difference;
+    return left.id.localeCompare(right.id);
+  });
+}
+
+function buildVisitorRealtimeUrl(ticket: string): string {
+  const base =
+    API_BASE !== '' ? new URL(API_BASE, window.location.origin) : new URL(window.location.origin);
+  const protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
+  const basePath = base.pathname.replace(/\/$/, '');
+  return `${protocol}//${base.host}${basePath}/api/v1/public/website-chat/realtime?ticket=${encodeURIComponent(ticket)}`;
+}
+
+function nextReconnectDelay(attempt: number): number {
+  const base = Math.min(
+    REALTIME_RECONNECT_MAX_MS,
+    REALTIME_RECONNECT_BASE_MS * 2 ** Math.min(attempt, 4),
+  );
+  return base + Math.floor(Math.random() * Math.min(500, Math.max(100, Math.floor(base / 4))));
+}
+
+function parseRealtimeEventFrame(text: string): PublicWidgetRealtimeEvent | null {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof decoded !== 'object' || decoded === null || Array.isArray(decoded)) return null;
+  const frame = decoded as Record<string, unknown>;
+  if (
+    typeof frame.conversation_id !== 'string' ||
+    !UUID_PATTERN.test(frame.conversation_id) ||
+    typeof frame.message_id !== 'string' ||
+    !UUID_PATTERN.test(frame.message_id)
+  ) {
+    return null;
+  }
+  return { conversation_id: frame.conversation_id, message_id: frame.message_id };
+}
+
 export function App() {
   const { t } = useTranslation();
   const [locale, setLocale] = useState<SupportedLocale>(() =>
@@ -118,10 +196,25 @@ export function App() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [runKey, setRunKey] = useState(0);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [realtimeMode, setRealtimeMode] = useState<RealtimeMode>('inactive');
   const hostOriginRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
   const bridgeRef = useRef<BridgeClient | null>(null);
   const pollBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const conversationIdRef = useRef<string | null>(null);
+  const messagesRef = useRef<PublicWidgetMessage[]>([]);
+  const latestMessageIdRef = useRef<string | null>(null);
+  const syncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const sessionEpochRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const params = new URLSearchParams(window.location.search);
   const publicId = params.get('public_id')?.trim() ?? '';
@@ -141,13 +234,16 @@ export function App() {
       publicIdValue: string,
       hostOrigin: string,
       token: string,
+      afterMessageId: string | null = null,
     ): Promise<
       | { expired: true }
       | { expired: false; ok: false; code: string }
       | { expired: false; ok: true; body: PublicWidgetMessagesResponse }
     > => {
+      const cursorQuery =
+        afterMessageId === null ? '' : `?after_message_id=${encodeURIComponent(afterMessageId)}`;
       const response = await fetch(
-        `${API_BASE}/api/v1/public/website-chat/${publicIdValue}/messages`,
+        `${API_BASE}/api/v1/public/website-chat/${publicIdValue}/messages${cursorQuery}`,
         {
           headers: {
             [HOST_ORIGIN_HEADER]: hostOrigin,
@@ -207,6 +303,10 @@ export function App() {
         return { ok: false as const, status: 401, code: 'visitor_session_invalid' };
       }
       tokenRef.current = token;
+      if (session.conversation_id) {
+        conversationIdRef.current = session.conversation_id;
+        setConversationId(session.conversation_id);
+      }
       setConversationStatus(session.conversation_status ?? null);
       setIsActivationTest(session.is_activation_test);
       return { ok: true as const, token };
@@ -214,17 +314,103 @@ export function App() {
     [],
   );
 
+  const markExpired = useCallback(() => {
+    if (!mountedRef.current) return;
+    setPhase('expired');
+    if (bridgeRef.current && hostOriginRef.current) {
+      bridgeRef.current.clearToken(hostOriginRef.current);
+    }
+    tokenRef.current = null;
+  }, []);
+
+  const markUnavailable = useCallback(() => {
+    if (!mountedRef.current) return;
+    setConfig(null);
+    setPhase('unavailable');
+  }, []);
+
+  const applyCanonicalMessages = useCallback((body: PublicWidgetMessagesResponse) => {
+    if (!mountedRef.current) return;
+    const previousConversationId = conversationIdRef.current;
+    const responseConversationId = body.conversation_id ?? null;
+    const changedConversation =
+      responseConversationId !== null && responseConversationId !== previousConversationId;
+
+    let nextMessages: PublicWidgetMessage[] = messagesRef.current;
+    if (changedConversation) {
+      nextMessages =
+        body.messages.length > 0 ? mergeMessages([], body.messages) : messagesRef.current;
+    } else if (body.messages.length > 0) {
+      nextMessages = mergeMessages(messagesRef.current, body.messages);
+    }
+
+    if (responseConversationId !== null) {
+      conversationIdRef.current = responseConversationId;
+      setConversationId(responseConversationId);
+    }
+    if (changedConversation || body.messages.length > 0) {
+      messagesRef.current = nextMessages;
+      setMessages(nextMessages);
+      latestMessageIdRef.current =
+        nextMessages.length > 0 ? nextMessages[nextMessages.length - 1].id : null;
+    }
+    if (body.conversation_status) {
+      setConversationStatus(body.conversation_status);
+    }
+    if (body.messages.length > 0) {
+      setIsActivationTest(body.is_activation_test);
+    }
+  }, []);
+
+  const requestCanonicalSync = useCallback(
+    (forceFull = false): Promise<void> => {
+      const epoch = sessionEpochRef.current;
+      const task = syncChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          const token = tokenRef.current;
+          const hostOrigin = hostOriginRef.current;
+          if (!token || !hostOrigin) return;
+          const afterMessageId = forceFull ? null : latestMessageIdRef.current;
+          const result = await fetchMessages(publicId, hostOrigin, token, afterMessageId);
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (result.expired) {
+            markExpired();
+            return;
+          }
+          if (!result.ok) {
+            if (result.code === 'channel_suspended' || result.code === 'channel_unavailable') {
+              markUnavailable();
+            }
+            return;
+          }
+          applyCanonicalMessages(result.body);
+        });
+      syncChainRef.current = task.catch(() => undefined);
+      return task;
+    },
+    [publicId, fetchMessages, applyCanonicalMessages, markExpired, markUnavailable],
+  );
+
   useEffect(() => {
     void runKey;
     let cancelled = false;
 
     async function initialize() {
+      sessionEpochRef.current += 1;
+      syncChainRef.current = Promise.resolve();
       setPhase('loading');
       setConfig(null);
+      messagesRef.current = [];
       setMessages([]);
       setSendError(null);
       setConversationStatus(null);
       setIsActivationTest(false);
+      conversationIdRef.current = null;
+      setConversationId(null);
+      latestMessageIdRef.current = null;
+      setRealtimeMode('inactive');
       tokenRef.current = null;
       hostOriginRef.current = null;
       bridgeRef.current = null;
@@ -330,9 +516,13 @@ export function App() {
           }
           return;
         }
-        setMessages(loaded.body.messages);
-        setConversationStatus(loaded.body.conversation_status ?? null);
-        setIsActivationTest(loaded.body.is_activation_test);
+        applyCanonicalMessages(loaded.body);
+        if (loaded.body.conversation_status) {
+          setConversationStatus(loaded.body.conversation_status);
+        }
+        if (loaded.body.messages.length > 0) {
+          setIsActivationTest(loaded.body.is_activation_test);
+        }
         setPhase('ready');
       } catch {
         if (!cancelled) setPhase('error');
@@ -343,45 +533,280 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [publicId, explicitHostOrigin, openSession, fetchMessages, runKey]);
+  }, [publicId, explicitHostOrigin, openSession, fetchMessages, applyCanonicalMessages, runKey]);
+
+  const isResolved = conversationStatus === 'resolved';
 
   useEffect(() => {
-    if (phase !== 'ready' || !isValidPublicId(publicId)) return;
-    const timer = window.setInterval(() => {
-      const token = tokenRef.current;
-      const hostOrigin = hostOriginRef.current;
-      if (!token || !hostOrigin || pollBusyRef.current) return;
-      pollBusyRef.current = true;
-      void fetchMessages(publicId, hostOrigin, token)
-        .then((result) => {
-          if (result.expired) {
-            setPhase('expired');
-            if (bridgeRef.current && hostOriginRef.current) {
-              bridgeRef.current.clearToken(hostOriginRef.current);
-            }
-            tokenRef.current = null;
+    if (phase !== 'ready' || !isValidPublicId(publicId) || conversationId === null || isResolved) {
+      setRealtimeMode('inactive');
+      return;
+    }
+    const token = tokenRef.current;
+    const hostOrigin = hostOriginRef.current;
+    if (!token || !hostOrigin) {
+      setRealtimeMode('inactive');
+      return;
+    }
+    const realtimeToken = token;
+    const realtimeHostOrigin = hostOrigin;
+
+    let stopped = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let pollTimer: number | null = null;
+    let connectTimer: number | null = null;
+    let reconnectAttempt = 0;
+    let ticketInFlight = false;
+
+    function clearConnectTimer() {
+      if (connectTimer !== null) {
+        window.clearTimeout(connectTimer);
+        connectTimer = null;
+      }
+    }
+
+    function stopFallbackPolling() {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function startFallbackPolling() {
+      if (stopped) return;
+      setRealtimeMode('fallback');
+      if (pollTimer !== null) return;
+      pollTimer = window.setInterval(() => {
+        if (stopped || pollBusyRef.current) return;
+        pollBusyRef.current = true;
+        void requestCanonicalSync(false)
+          .catch(() => {
+            // Polling failures are retried on the next interval without ending the session.
+          })
+          .finally(() => {
+            pollBusyRef.current = false;
+          });
+      }, POLL_INTERVAL_MS);
+    }
+
+    function scheduleReconnect() {
+      if (stopped || reconnectTimer !== null) return;
+      startFallbackPolling();
+      const delay = nextReconnectDelay(reconnectAttempt);
+      reconnectAttempt += 1;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        void connectRealtime();
+      }, delay);
+    }
+
+    function abortSocket(target: WebSocket) {
+      if (socket === target) socket = null;
+      target.onopen = null;
+      target.onmessage = null;
+      target.onclose = null;
+      target.onerror = null;
+      clearConnectTimer();
+      try {
+        target.close();
+      } catch {
+        // Closing a socket that never opened can throw in some browsers.
+      }
+      if (!stopped) {
+        startFallbackPolling();
+        scheduleReconnect();
+      }
+    }
+
+    async function handleRealtimeFrame(target: WebSocket, text: string) {
+      const event = parseRealtimeEventFrame(text);
+      if (event === null || stopped || socket !== target) return;
+      if (event.conversation_id !== conversationIdRef.current) {
+        conversationIdRef.current = event.conversation_id;
+        setConversationId(event.conversation_id);
+        messagesRef.current = [];
+        setMessages([]);
+        latestMessageIdRef.current = null;
+      }
+      try {
+        await requestCanonicalSync(false);
+      } catch {
+        if (!stopped && socket === target) {
+          startFallbackPolling();
+          try {
+            target.close(1011, 'sync_failed');
+          } catch {
+            abortSocket(target);
+          }
+        }
+      }
+    }
+
+    async function connectRealtime() {
+      if (stopped || socket !== null || ticketInFlight) return;
+      if (typeof WebSocket === 'undefined') {
+        startFallbackPolling();
+        return;
+      }
+      ticketInFlight = true;
+      setRealtimeMode('connecting');
+      try {
+        let ticketResponse: Response;
+        try {
+          ticketResponse = await fetch(
+            `${API_BASE}/api/v1/public/website-chat/${publicId}/realtime-ticket`,
+            {
+              method: 'POST',
+              headers: {
+                [HOST_ORIGIN_HEADER]: realtimeHostOrigin,
+                [VISITOR_TOKEN_HEADER]: realtimeToken,
+              },
+              credentials: 'omit',
+              cache: 'no-store',
+            },
+          );
+        } catch {
+          if (!stopped) {
+            startFallbackPolling();
+            scheduleReconnect();
+          }
+          return;
+        }
+        if (stopped) return;
+        if (ticketResponse.status === 401) {
+          markExpired();
+          return;
+        }
+        if (ticketResponse.status === 403) {
+          setPhase('origin_rejected');
+          return;
+        }
+        if (ticketResponse.status === 404 || ticketResponse.status === 409) {
+          markUnavailable();
+          return;
+        }
+        if (!ticketResponse.ok) {
+          startFallbackPolling();
+          scheduleReconnect();
+          return;
+        }
+        let ticketBody: PublicWidgetRealtimeTicketResponse;
+        try {
+          ticketBody = (await ticketResponse.json()) as PublicWidgetRealtimeTicketResponse;
+        } catch {
+          startFallbackPolling();
+          scheduleReconnect();
+          return;
+        }
+        if (typeof ticketBody.ticket !== 'string' || !TICKET_PATTERN.test(ticketBody.ticket)) {
+          startFallbackPolling();
+          scheduleReconnect();
+          return;
+        }
+
+        let target: WebSocket;
+        try {
+          target = new WebSocket(buildVisitorRealtimeUrl(ticketBody.ticket));
+        } catch {
+          startFallbackPolling();
+          scheduleReconnect();
+          return;
+        }
+        socket = target;
+        let opened = false;
+
+        connectTimer = window.setTimeout(() => {
+          if (socket === target && !opened) {
+            abortSocket(target);
+          }
+        }, REALTIME_HANDSHAKE_TIMEOUT_MS);
+
+        target.onopen = () => {
+          if (stopped || socket !== target) return;
+          opened = true;
+          clearConnectTimer();
+          stopFallbackPolling();
+          reconnectAttempt = 0;
+          setRealtimeMode('live');
+          const subscribe: { type: 'subscribe'; after_message_id?: string } = {
+            type: 'subscribe',
+          };
+          if (latestMessageIdRef.current !== null) {
+            subscribe.after_message_id = latestMessageIdRef.current;
+          }
+          target.send(JSON.stringify(subscribe));
+        };
+
+        target.onmessage = (event) => {
+          if (stopped || socket !== target || typeof event.data !== 'string') return;
+          void handleRealtimeFrame(target, event.data);
+        };
+
+        target.onclose = (event) => {
+          if (socket !== target) return;
+          socket = null;
+          clearConnectTimer();
+          if (stopped) return;
+          if (event.code === 4401) {
+            markExpired();
             return;
           }
-          if (!result.ok) {
-            if (result.code === 'channel_suspended' || result.code === 'channel_unavailable') {
-              setConfig(null);
-              setPhase('unavailable');
-            }
+          if (event.code === 4403) {
+            setPhase('origin_rejected');
             return;
           }
-          setMessages(result.body.messages);
-          setConversationStatus(result.body.conversation_status ?? null);
-          setIsActivationTest(result.body.is_activation_test);
-        })
-        .catch(() => {
-          // Polling failures are retried on the next interval without ending the session.
-        })
-        .finally(() => {
-          pollBusyRef.current = false;
-        });
-    }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [phase, publicId, fetchMessages]);
+          if (event.code === 4409) {
+            setConversationStatus('resolved');
+            setRealtimeMode('inactive');
+            return;
+          }
+          startFallbackPolling();
+          scheduleReconnect();
+        };
+
+        target.onerror = () => {
+          // The close event performs cleanup and bounded reconnect scheduling.
+        };
+      } finally {
+        ticketInFlight = false;
+      }
+    }
+
+    setRealtimeMode('connecting');
+    void connectRealtime();
+
+    return () => {
+      stopped = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      clearConnectTimer();
+      stopFallbackPolling();
+      if (socket !== null) {
+        const target = socket;
+        socket = null;
+        target.onopen = null;
+        target.onmessage = null;
+        target.onclose = null;
+        target.onerror = null;
+        try {
+          target.close(1000, 'client_unmount');
+        } catch {
+          // Ignore close failures during unmount.
+        }
+      }
+    };
+  }, [
+    phase,
+    publicId,
+    conversationId,
+    isResolved,
+    requestCanonicalSync,
+    markExpired,
+    markUnavailable,
+  ]);
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -404,16 +829,13 @@ export function App() {
         body: JSON.stringify({ body }),
       });
       if (response.status === 401) {
-        setPhase('expired');
-        bridgeRef.current?.clearToken(hostOrigin);
-        tokenRef.current = null;
+        markExpired();
         return;
       }
       if (!response.ok) {
         const error = await parseError(response);
         if (error.code === 'channel_suspended' || error.code === 'channel_unavailable') {
-          setConfig(null);
-          setPhase('unavailable');
+          markUnavailable();
           return;
         }
         setSendError(
@@ -421,19 +843,31 @@ export function App() {
         );
         return;
       }
-      const result = (await response.json()) as {
-        conversation_status: string;
-        is_activation_test: boolean;
-      };
+      const result = (await response.json()) as PublicWidgetSendMessageResponse;
+      const resultConversationId =
+        typeof result.conversation_id === 'string' && UUID_PATTERN.test(result.conversation_id)
+          ? result.conversation_id
+          : null;
+      const changedConversation =
+        resultConversationId !== null && resultConversationId !== conversationIdRef.current;
+      if (changedConversation && resultConversationId !== null) {
+        conversationIdRef.current = resultConversationId;
+        setConversationId(resultConversationId);
+        messagesRef.current = [];
+        setMessages([]);
+        latestMessageIdRef.current = null;
+      }
+      if (result.message && typeof result.message.id === 'string') {
+        const nextMessages = changedConversation
+          ? [result.message]
+          : mergeMessages(messagesRef.current, [result.message]);
+        messagesRef.current = nextMessages;
+        setMessages(nextMessages);
+      }
       setConversationStatus(result.conversation_status);
       setIsActivationTest(result.is_activation_test);
       setComposerValue('');
-      const loaded = await fetchMessages(publicId, hostOrigin, token);
-      if (!loaded.expired && loaded.ok) {
-        setMessages(loaded.body.messages);
-        setConversationStatus(loaded.body.conversation_status ?? result.conversation_status);
-        setIsActivationTest(loaded.body.is_activation_test);
-      }
+      await requestCanonicalSync(false).catch(() => undefined);
     } catch {
       setSendError(t('sendError'));
     } finally {
@@ -641,6 +1075,21 @@ export function App() {
 
         <footer className="widget-footer">
           <span>{t('footerNote')}</span>
+          {phase === 'ready' && realtimeMode !== 'inactive' ? (
+            <span
+              className="realtime-indicator"
+              data-state={realtimeMode}
+              role="status"
+              aria-live="polite"
+            >
+              <span className="realtime-dot" aria-hidden="true" />
+              {realtimeMode === 'live'
+                ? t('realtimeLive')
+                : realtimeMode === 'connecting'
+                  ? t('realtimeConnecting')
+                  : t('realtimeReconnecting')}
+            </span>
+          ) : null}
         </footer>
       </section>
     </div>

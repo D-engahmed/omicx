@@ -18,6 +18,7 @@ use crate::channels::meta::{
 };
 use crate::channels::validation::{hash_activation_code, normalize_sender_phone};
 use crate::error::ApiError;
+use crate::realtime::publish_pending_wakeups_best_effort;
 
 const MAX_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
 const MAX_ENTRIES: usize = 20;
@@ -666,6 +667,8 @@ pub async fn receive_whatsapp_webhook(
             }
         }
     }
+
+    publish_pending_wakeups_best_effort(&state.database, &state.cache).await;
 
     Ok(Json(WebhookAckResponse {
         status: "accepted".to_owned(),

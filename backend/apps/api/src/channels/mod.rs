@@ -341,6 +341,9 @@ pub fn map_channel_error(error: sqlx::Error) -> ApiError {
     if let sqlx::Error::Database(database_error) = &error {
         let code = database_error.code();
         let message = database_error.message();
+        if message.contains("realtime_ticket_rate_limited") {
+            return ApiError::rate_limited(60);
+        }
         if let Some(mapped) = map_database_message(code.as_deref(), message) {
             return mapped;
         }

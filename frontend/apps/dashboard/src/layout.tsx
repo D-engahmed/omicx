@@ -13,6 +13,8 @@ import {
 import { useAuth } from './auth';
 import { AuthCard, Brand, LoadingScreen, Notice } from './components';
 import { Icon, type IconName } from './icons';
+import { NotificationCenter } from './notification-center';
+import { RealtimeProvider } from './realtime/RealtimeProvider';
 import { describeError } from './validation';
 import { WaveBackdrop } from './waves';
 
@@ -287,6 +289,17 @@ export function RequireAuthenticated() {
 }
 
 export function WorkspaceLayout() {
+  const { state } = useAuth();
+  const membershipId =
+    state.status === 'authenticated' && state.membership !== null ? state.membership.id : null;
+  return (
+    <RealtimeProvider membershipId={membershipId}>
+      <WorkspaceLayoutInner />
+    </RealtimeProvider>
+  );
+}
+
+function WorkspaceLayoutInner() {
   const { state, signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -417,6 +430,8 @@ export function WorkspaceLayout() {
           </div>
 
           <div className="topbar-actions">
+            <NotificationCenter />
+
             {membership !== null ? (
               <div className="org-context">
                 <span className="org-context-icon" aria-hidden="true">

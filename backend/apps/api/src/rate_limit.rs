@@ -17,6 +17,7 @@ pub enum RateLimitAction {
     WebsiteChatSession,
     WebsiteChatMessage,
     WebsiteChatPoll,
+    WebsiteChatRealtimeTicket,
 }
 
 impl RateLimitAction {
@@ -34,6 +35,7 @@ impl RateLimitAction {
             Self::WebsiteChatSession => "website_chat_session",
             Self::WebsiteChatMessage => "website_chat_message",
             Self::WebsiteChatPoll => "website_chat_poll",
+            Self::WebsiteChatRealtimeTicket => "website_chat_realtime_ticket",
         }
     }
 
@@ -74,6 +76,10 @@ impl RateLimitAction {
             Self::WebsiteChatPoll => vec![
                 RateLimitRule::source(600, 15 * 60),
                 RateLimitRule::account(3_000, 15 * 60),
+            ],
+            Self::WebsiteChatRealtimeTicket => vec![
+                RateLimitRule::source(120, 15 * 60),
+                RateLimitRule::account(300, 15 * 60),
             ],
         }
     }

@@ -33,6 +33,29 @@ pub enum Permission {
 }
 
 impl Permission {
+    /// Canonical permission vocabulary used for projections such as `/me` and
+    /// OpenAPI contract tests.
+    pub const ALL: [Permission; 18] = [
+        Permission::ViewWorkspace,
+        Permission::ViewClientBusinesses,
+        Permission::ManageClientBusinesses,
+        Permission::ViewTeams,
+        Permission::ManageTeams,
+        Permission::ViewTeamMemberships,
+        Permission::ManageTeamMemberships,
+        Permission::ViewMemberships,
+        Permission::ManageMembershipRole,
+        Permission::ManageMembershipState,
+        Permission::ViewInvitations,
+        Permission::ManageInvitations,
+        Permission::ManageSupervisorAssignments,
+        Permission::AcceptInvitation,
+        Permission::ViewChannels,
+        Permission::ManageChannels,
+        Permission::ViewInbox,
+        Permission::ViewRoutingExceptions,
+    ];
+
     pub fn is_allowed(self, role: MembershipRole) -> bool {
         match self {
             Self::ViewWorkspace

@@ -417,13 +417,44 @@ img {
 
 .widget-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
+  gap: 0.3rem 0.8rem;
   padding: 0.55rem 0.9rem;
   border-top: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
   font-size: 0.69rem;
+}
+
+.realtime-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.realtime-dot {
+  width: 0.44rem;
+  height: 0.44rem;
+  flex: none;
+  border-radius: 999px;
+  background: var(--warning);
+}
+
+.realtime-indicator[data-state="live"] {
+  color: #17603a;
+}
+
+.realtime-indicator[data-state="live"] .realtime-dot {
+  background: #1a7f4b;
+}
+
+.realtime-indicator[data-state="connecting"] .realtime-dot,
+.realtime-indicator[data-state="fallback"] .realtime-dot {
+  background: var(--warning);
 }
 
 @keyframes widget-enter {

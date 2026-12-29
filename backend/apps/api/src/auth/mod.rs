@@ -160,25 +160,10 @@ impl From<AccountProfile> for MeResponse {
             .as_ref()
             .map(|membership| {
                 use crate::authorization::Permission;
-                [
-                    Permission::ViewWorkspace,
-                    Permission::ViewClientBusinesses,
-                    Permission::ManageClientBusinesses,
-                    Permission::ViewTeams,
-                    Permission::ManageTeams,
-                    Permission::ViewTeamMemberships,
-                    Permission::ManageTeamMemberships,
-                    Permission::ViewMemberships,
-                    Permission::ManageMembershipRole,
-                    Permission::ManageMembershipState,
-                    Permission::ViewInvitations,
-                    Permission::ManageInvitations,
-                    Permission::ManageSupervisorAssignments,
-                    Permission::AcceptInvitation,
-                ]
-                .into_iter()
-                .filter(|permission| permission.is_allowed(membership.role))
-                .collect()
+                Permission::ALL
+                    .into_iter()
+                    .filter(|permission| permission.is_allowed(membership.role))
+                    .collect()
             })
             .unwrap_or_default();
         Self {

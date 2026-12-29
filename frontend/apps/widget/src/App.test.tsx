@@ -42,11 +42,56 @@ function setLocation(hostOrigin: string | null = HOST_ORIGIN, publicId = PUBLIC_
   window.history.replaceState({}, '', `/?${params.toString()}`);
 }
 
+class FakeWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  readonly url: string;
+  readyState = FakeWebSocket.CONNECTING;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+  }
+
+  send(data: string) {
+    this.sent.push(String(data));
+  }
+
+  close(code = 1000, reason = '') {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({ code, reason } as CloseEvent);
+  }
+
+  open() {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.();
+  }
+
+  receive(frame: unknown) {
+    this.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent);
+  }
+
+  serverClose(code: number, reason = '') {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({ code, reason } as CloseEvent);
+  }
+}
+
 function installWidgetFetch(handlers: {
   bootstrap?: () => Response;
   session?: () => Response;
-  messages?: (init?: RequestInit) => Response;
+  messages?: (init?: RequestInit, url?: string) => Response;
   send?: (body: unknown, headers: Headers) => Response;
+  realtimeTicket?: (headers: Headers) => Response;
 }) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
@@ -69,6 +114,15 @@ function installWidgetFetch(handlers: {
           }))
       )();
     }
+    if (url.endsWith('/realtime-ticket') && init?.method === 'POST') {
+      return (
+        handlers.realtimeTicket ??
+        (() =>
+          jsonResponse(503, {
+            error: { code: 'temporarily_unavailable', message: 'Realtime unavailable' },
+          }))
+      )(headers);
+    }
     if (url.includes('/messages') && (init?.method ?? 'GET') === 'GET') {
       return (
         handlers.messages ??
@@ -79,7 +133,7 @@ function installWidgetFetch(handlers: {
             is_activation_test: false,
             messages: [],
           }))
-      )(init);
+      )(init, url);
     }
     if (url.includes('/messages') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as { body: string };
@@ -272,6 +326,145 @@ describe('OMICX Website Chat widget', () => {
 
     expect(await screen.findByLabelText('Message')).toBeInTheDocument();
     expect(sessionCalls).toBe(2);
+  });
+
+  it('issues a single-use realtime ticket, subscribes from the canonical cursor, and deduplicates events', async () => {
+    FakeWebSocket.instances = [];
+    setLocation();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const conversationId = '3f0c1b6a-7d8e-4f10-9a2b-3c4d5e6f7082';
+    const firstMessageId = '4f0c1b6a-7d8e-4f10-9a2b-3c4d5e6f7083';
+    const replyMessageId = '5f0c1b6a-7d8e-4f10-9a2b-3c4d5e6f7084';
+    const ticketRequest: { headers: Headers | null } = { headers: null };
+    const messageUrls: string[] = [];
+    const fetchMock = installWidgetFetch({
+      messages: (_init, url = '') => {
+        messageUrls.push(url);
+        const parsed = new URL(url, 'http://localhost');
+        const after = parsed.searchParams.get('after_message_id');
+        const messages = [
+          {
+            id: firstMessageId,
+            direction: 'inbound',
+            author_type: 'visitor',
+            body: 'Hello',
+            delivery_status: null,
+            created_at: '2026-12-25T10:00:00Z',
+          },
+          {
+            id: replyMessageId,
+            direction: 'outbound',
+            author_type: 'agent',
+            body: 'Agent reply',
+            delivery_status: 'delivered',
+            created_at: '2026-12-25T10:01:00Z',
+          },
+        ];
+        return jsonResponse(200, {
+          conversation_id: conversationId,
+          conversation_status: 'open',
+          is_activation_test: false,
+          messages:
+            after === null ? [messages[0]] : after === firstMessageId ? messages : [messages[1]],
+        });
+      },
+      realtimeTicket: (headers) => {
+        ticketRequest.headers = headers;
+        return jsonResponse(200, {
+          ticket: 'B'.repeat(43),
+          expires_at: '2026-12-28T10:01:00Z',
+        });
+      },
+    });
+
+    render(<App />);
+    expect(await screen.findByText('Hello')).toBeInTheDocument();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    expect(socket.url).toContain(`/api/v1/public/website-chat/realtime?ticket=${'B'.repeat(43)}`);
+    expect(socket.url).not.toContain(VISITOR_TOKEN);
+    const ticketCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith('/realtime-ticket'),
+    );
+    expect(ticketCall?.[1]?.method).toBe('POST');
+    expect(ticketRequest.headers?.get('X-OMICX-Visitor-Token')).toBe(VISITOR_TOKEN);
+    expect(ticketRequest.headers?.get('X-OMICX-Host-Origin')).toBe(HOST_ORIGIN);
+
+    socket.open();
+    expect(JSON.parse(socket.sent[0])).toEqual({
+      type: 'subscribe',
+      after_message_id: firstMessageId,
+    });
+    expect(await screen.findByText('Live updates connected')).toBeInTheDocument();
+
+    socket.receive({ conversation_id: conversationId, message_id: replyMessageId });
+    expect(await screen.findByText('Agent reply')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(messageUrls.some((url) => url.includes(`after_message_id=${firstMessageId}`))).toBe(
+        true,
+      );
+    });
+
+    socket.receive({ conversation_id: conversationId, message_id: replyMessageId });
+    await waitFor(() => {
+      expect(messageUrls.some((url) => url.includes(`after_message_id=${replyMessageId}`))).toBe(
+        true,
+      );
+    });
+    expect(screen.getAllByText('Agent reply')).toHaveLength(1);
+    expect(screen.getAllByText('Hello')).toHaveLength(1);
+  });
+
+  it('closes a resolved conversation and an expired visitor session without reconnecting', async () => {
+    FakeWebSocket.instances = [];
+    setLocation();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const conversationId = '3f0c1b6a-7d8e-4f10-9a2b-3c4d5e6f7082';
+    installWidgetFetch({
+      messages: () =>
+        jsonResponse(200, {
+          conversation_id: conversationId,
+          conversation_status: 'open',
+          is_activation_test: false,
+          messages: [
+            {
+              id: '4f0c1b6a-7d8e-4f10-9a2b-3c4d5e6f7083',
+              direction: 'inbound',
+              author_type: 'visitor',
+              body: 'Hello',
+              delivery_status: null,
+              created_at: '2026-12-25T10:00:00Z',
+            },
+          ],
+        }),
+      realtimeTicket: () =>
+        jsonResponse(200, {
+          ticket: 'C'.repeat(43),
+          expires_at: '2026-12-28T10:01:00Z',
+        }),
+    });
+
+    const { unmount } = render(<App />);
+    expect(await screen.findByText('Hello')).toBeInTheDocument();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const resolvedSocket = FakeWebSocket.instances[0];
+    resolvedSocket.open();
+    resolvedSocket.serverClose(4409, 'conversation_resolved');
+    expect(await screen.findByText(/This conversation was resolved/)).toBeInTheDocument();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    unmount();
+
+    FakeWebSocket.instances = [];
+    render(<App />);
+    expect(await screen.findByText('Hello')).toBeInTheDocument();
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const expiredSocket = FakeWebSocket.instances[0];
+    expiredSocket.open();
+    expiredSocket.serverClose(4401, 'visitor_session_invalid');
+    expect(
+      await screen.findByRole('heading', { name: 'Your chat session expired' }),
+    ).toBeInTheDocument();
+    expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
   it('rejects forged, mismatched, wildcard, and wrong-scope bridge messages', () => {

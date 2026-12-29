@@ -15,6 +15,7 @@ use omicx_api::channels::credentials::ChannelCredentialCipher;
 use omicx_api::email::{CapturingEmailSender, EmailSender};
 use omicx_api::identity::password::PasswordService;
 use omicx_api::outbox::{OutboxCipher, OutboxRunStats, process_outbox_batch};
+use omicx_api::realtime::{RealtimeConfig, RealtimeState};
 use omicx_api::{AppState, build_router};
 use omicx_runtime::cache::Cache;
 use omicx_runtime::config::{
@@ -134,6 +135,22 @@ pub fn build_test_router(
     email_sender: Arc<dyn EmailSender>,
     security: Arc<SecurityConfig>,
 ) -> Router {
+    build_test_router_with_realtime(
+        pool,
+        cache,
+        email_sender,
+        security,
+        RealtimeConfig::default(),
+    )
+}
+
+pub fn build_test_router_with_realtime(
+    pool: PgPool,
+    cache: Cache,
+    email_sender: Arc<dyn EmailSender>,
+    security: Arc<SecurityConfig>,
+    realtime_config: RealtimeConfig,
+) -> Router {
     let channel_key = ChannelCredentialKeyConfig::from_env(Environment::Development)
         .expect("development channel credential key configuration should parse");
     let whatsapp = WhatsAppConfig::from_env(Environment::Development)
@@ -148,6 +165,7 @@ pub fn build_test_router(
         channel_credential_cipher: Arc::new(ChannelCredentialCipher::from_config(&channel_key)),
         whatsapp_config: Arc::new(whatsapp),
         password_service: PasswordService::new().expect("password service should initialize"),
+        realtime: Arc::new(RealtimeState::new(realtime_config)),
     };
     build_router(state, &[ALLOWED_ORIGIN.to_owned()])
 }

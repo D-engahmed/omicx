@@ -11,6 +11,7 @@ pub mod memberships;
 pub mod organizations;
 pub mod outbox;
 pub mod rate_limit;
+pub mod realtime;
 pub mod workspace;
 
 use std::any::Any;
@@ -61,6 +62,7 @@ pub struct AppState {
     pub channel_credential_cipher: Arc<ChannelCredentialCipher>,
     pub whatsapp_config: Arc<WhatsAppConfig>,
     pub password_service: PasswordService,
+    pub realtime: Arc<realtime::RealtimeState>,
 }
 
 #[derive(Clone, Debug)]
@@ -150,6 +152,15 @@ pub struct ReadyResponse {
         crate::channels::handlers::public_widget_session,
         crate::channels::handlers::public_widget_messages,
         crate::channels::handlers::public_widget_send_message,
+        crate::channels::handlers::public_widget_realtime_ticket,
+        crate::realtime::list_notifications,
+        crate::realtime::notification_unread_count,
+        crate::realtime::mark_notification_read,
+        crate::realtime::mark_all_notifications_read,
+        crate::realtime::get_realtime_events,
+        crate::realtime::realtime_health,
+        crate::realtime::ws::staff_realtime_ws,
+        crate::realtime::ws::visitor_realtime_ws,
         crate::conversations::handlers::list_conversations,
         crate::conversations::handlers::get_conversation,
         crate::conversations::handlers::list_conversation_messages,
@@ -234,7 +245,16 @@ pub struct ReadyResponse {
         crate::conversations::TransferConversationRequest,
         crate::conversations::SetConversationStatusRequest,
         crate::conversations::SendReplyRequest,
-        crate::conversations::RoutingExceptionResponse
+        crate::conversations::RoutingExceptionResponse,
+        crate::realtime::NotificationResponse,
+        crate::realtime::NotificationListResponse,
+        crate::realtime::UnreadCountResponse,
+        crate::realtime::MarkAllReadResponse,
+        crate::realtime::RealtimeEventResponse,
+        crate::realtime::RealtimeSyncResponse,
+        crate::realtime::RealtimeHealthResponse,
+        crate::realtime::WebsiteChatRealtimeTicketResponse,
+        crate::realtime::WebsiteChatRealtimeEventResponse
     ))
 )]
 pub struct ApiDoc;
@@ -497,6 +517,15 @@ pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router 
                 .layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
+            "/api/v1/public/website-chat/{public_id}/realtime-ticket",
+            post(crate::channels::handlers::public_widget_realtime_ticket)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/v1/public/website-chat/realtime",
+            get(crate::realtime::ws::visitor_realtime_ws),
+        )
+        .route(
             "/api/v1/webhooks/whatsapp",
             get(crate::channels::webhook::verify_whatsapp_webhook)
                 .post(crate::channels::webhook::receive_whatsapp_webhook)
@@ -669,6 +698,34 @@ pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router 
         .route(
             "/api/v1/routing-exceptions",
             get(crate::conversations::handlers::list_routing_exceptions),
+        )
+        .route(
+            "/api/v1/notifications",
+            get(crate::realtime::list_notifications),
+        )
+        .route(
+            "/api/v1/notifications/unread-count",
+            get(crate::realtime::notification_unread_count),
+        )
+        .route(
+            "/api/v1/notifications/{notification_id}/read",
+            post(crate::realtime::mark_notification_read),
+        )
+        .route(
+            "/api/v1/notifications/read-all",
+            post(crate::realtime::mark_all_notifications_read),
+        )
+        .route(
+            "/api/v1/realtime/events",
+            get(crate::realtime::get_realtime_events),
+        )
+        .route(
+            "/api/v1/realtime/health",
+            get(crate::realtime::realtime_health),
+        )
+        .route(
+            "/api/v1/realtime/ws",
+            get(crate::realtime::ws::staff_realtime_ws),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

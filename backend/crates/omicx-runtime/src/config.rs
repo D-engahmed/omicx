@@ -789,6 +789,11 @@ pub struct ApiConfig {
     pub email_payload_key: EmailPayloadKeyConfig,
     pub channel_credential_key: ChannelCredentialKeyConfig,
     pub whatsapp: WhatsAppConfig,
+    pub realtime_heartbeat_seconds: u64,
+    pub realtime_idle_timeout_seconds: u64,
+    pub realtime_reconcile_interval_seconds: u64,
+    pub realtime_max_connections: u64,
+    pub realtime_max_connections_per_membership: u64,
 }
 
 impl ApiConfig {
@@ -867,6 +872,20 @@ impl ApiConfig {
         let channel_credential_key =
             ChannelCredentialKeyConfig::from_lookup(runtime.logging.environment, lookup)?;
         let whatsapp = WhatsAppConfig::from_lookup(runtime.logging.environment, lookup)?;
+        let realtime_heartbeat_seconds =
+            parse_u64(lookup, "REALTIME_HEARTBEAT_SECONDS", Some(25), 5)?;
+        let realtime_idle_timeout_seconds =
+            parse_u64(lookup, "REALTIME_IDLE_TIMEOUT_SECONDS", Some(90), 15)?;
+        let realtime_reconcile_interval_seconds =
+            parse_u64(lookup, "REALTIME_RECONCILE_INTERVAL_SECONDS", Some(15), 1)?;
+        let realtime_max_connections =
+            parse_u64(lookup, "REALTIME_MAX_CONNECTIONS", Some(1024), 1)?;
+        let realtime_max_connections_per_membership = parse_u64(
+            lookup,
+            "REALTIME_MAX_CONNECTIONS_PER_MEMBERSHIP",
+            Some(5),
+            1,
+        )?;
 
         Ok(Self {
             runtime,
@@ -880,6 +899,11 @@ impl ApiConfig {
             email_payload_key,
             channel_credential_key,
             whatsapp,
+            realtime_heartbeat_seconds,
+            realtime_idle_timeout_seconds,
+            realtime_reconcile_interval_seconds,
+            realtime_max_connections,
+            realtime_max_connections_per_membership,
         })
     }
 }

@@ -56,6 +56,9 @@ describe('Public landing page', () => {
       if (request.path === '/api/v1/me') {
         return OWNER_ME;
       }
+      if (request.path === '/api/v1/notifications?limit=50') {
+        return { status: 200, body: { notifications: [], unread_count: 0 } };
+      }
       return undefined;
     });
 

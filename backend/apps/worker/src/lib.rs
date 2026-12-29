@@ -12,6 +12,7 @@ use omicx_api::email::{EmailSender, SmtpEmailSender};
 use omicx_api::outbox::{
     OutboxCipher, outbox_counts_by_status, process_outbox_batch, run_outbox_maintenance,
 };
+use omicx_api::realtime::{publish_pending_wakeups_best_effort, run_realtime_maintenance};
 use omicx_runtime::cache::{Cache, CacheHealth};
 use omicx_runtime::config::{RuntimeConfig, WhatsAppProviderMode, WorkerConfig};
 use omicx_runtime::database;
@@ -87,6 +88,7 @@ impl Worker {
         let retention_days = i32::try_from(config.outbox_retention_days).unwrap_or(7);
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let task_pool = pool.clone();
+        let wake_cache = cache.clone();
 
         let task = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(poll_interval);
@@ -171,8 +173,31 @@ impl Worker {
                             }
                         }
 
+                        // Publish durable events as identifier-only Redis wake-ups
+                        // after every batch transition. A Redis failure leaves
+                        // notified_at NULL so cursor reconciliation/retry recovers.
+                        publish_pending_wakeups_best_effort(&task_pool, &wake_cache).await;
+
                         tick = tick.wrapping_add(1);
                         if tick == 1 || tick.is_multiple_of(10) {
+                            match run_realtime_maintenance(&task_pool, 1000).await {
+                                Ok(stats)
+                                    if stats.notifications_deleted > 0
+                                        || stats.events_deleted > 0
+                                        || stats.visitor_tickets_deleted > 0 =>
+                                {
+                                    tracing::info!(
+                                        notifications_deleted = stats.notifications_deleted,
+                                        events_deleted = stats.events_deleted,
+                                        visitor_tickets_deleted = stats.visitor_tickets_deleted,
+                                        "realtime retention maintenance completed"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    tracing::warn!(error = %error, "realtime retention maintenance failed");
+                                }
+                            }
                             match purge_expired_test_content(&task_pool).await {
                                 Ok(purged) if purged > 0 => {
                                     tracing::info!(

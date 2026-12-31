@@ -174,16 +174,10 @@ export function DashboardPage() {
                 <h2 id="organization-details-title">Organization</h2>
               </div>
             </div>
-            <dl className="detail-list detail-list-grid">
+            <dl className="detail-list detail-list-grid detail-list-single">
               <div>
                 <dt>Organization name</dt>
                 <dd className="detail-value-strong">{membership.organization.name}</dd>
-              </div>
-              <div>
-                <dt>Organization ID</dt>
-                <dd>
-                  <code className="mono">{membership.organization.id}</code>
-                </dd>
               </div>
             </dl>
           </section>

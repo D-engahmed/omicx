@@ -138,6 +138,8 @@ describe('OMICX identity and organization dashboard', () => {
     expect(screen.getAllByText('owner@example.com').length).toBeGreaterThan(0);
     expect(screen.getByText('Owner')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.queryByText('Organization ID')).not.toBeInTheDocument();
+    expect(screen.queryByText(activeMembership.organization.id)).not.toBeInTheDocument();
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[0]).toMatchObject({
       path: '/api/v1/me',

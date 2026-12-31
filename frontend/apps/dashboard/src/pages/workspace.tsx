@@ -373,12 +373,6 @@ export function ClientBusinessDetailPage() {
             </dd>
           </div>
           <div>
-            <dt>Organization ID</dt>
-            <dd>
-              <code>{item.organization_id}</code>
-            </dd>
-          </div>
-          <div>
             <dt>Created</dt>
             <dd>{item.created_at}</dd>
           </div>

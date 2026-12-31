@@ -87,6 +87,8 @@ describe('OMICX workspace data management', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Acme' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Acme' })).toBeInTheDocument();
     expect(screen.getByText('No Teams exist for this Client Business.')).toBeInTheDocument();
+    expect(screen.queryByText('Organization ID')).not.toBeInTheDocument();
+    expect(screen.queryByText(ORG_ID)).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Client Business name'), {
       target: { value: 'Acme Updated' },

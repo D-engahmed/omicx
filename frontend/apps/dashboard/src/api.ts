@@ -33,6 +33,8 @@ import type {
   MessageResponse,
   NotificationListResponse,
   NotificationResponse,
+  OperationsLiveResponse,
+  OperationsSummaryResponse,
   RealtimeSyncResponse,
   RegisterRequest,
   ResendVerificationRequest,
@@ -478,6 +480,22 @@ export function skipOutboundMessage(
 
 export function listRoutingExceptions(): Promise<RoutingExceptionResponse[]> {
   return request<RoutingExceptionResponse[]>(API_ROUTES.routingExceptions);
+}
+
+export function getOperationsLive(): Promise<OperationsLiveResponse> {
+  return request<OperationsLiveResponse>(API_ROUTES.operationsLive);
+}
+
+export interface OperationsSummaryQuery {
+  from: string;
+  to: string;
+}
+
+export function getOperationsSummary(
+  query: OperationsSummaryQuery,
+): Promise<OperationsSummaryResponse> {
+  const params = new URLSearchParams({ from: query.from, to: query.to });
+  return request<OperationsSummaryResponse>(`${API_ROUTES.operationsSummary}?${params.toString()}`);
 }
 
 export interface NotificationListQuery {

@@ -13,6 +13,7 @@ export type IconName =
   | 'lock'
   | 'mail'
   | 'menu'
+  | 'operations'
   | 'overview'
   | 'search'
   | 'shield'
@@ -72,6 +73,12 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  operations: (
+    <>
+      <path d="M4 19V5M4 19h16" />
+      <path d="M8 16v-4M12 16V8M16 16v-7" />
+    </>
+  ),
   overview: (
     <>
       <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />

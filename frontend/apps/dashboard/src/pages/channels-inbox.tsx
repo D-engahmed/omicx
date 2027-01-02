@@ -169,8 +169,13 @@ function ChannelCard({
   const [phoneNumberId, setPhoneNumberId] = useState(channel.whatsapp_phone_number_id ?? '');
   const [wabaId, setWabaId] = useState(channel.whatsapp_waba_id ?? '');
   const [accessToken, setAccessToken] = useState('');
+  const initialChannelSync = useRef(true);
 
   useEffect(() => {
+    if (initialChannelSync.current) {
+      initialChannelSync.current = false;
+      return;
+    }
     setWebsiteName(channel.widget_display_name ?? channel.display_name);
     setWebsiteColor(channel.widget_primary_color ?? '#2457C5');
     setWebsiteWelcome(channel.widget_welcome_message ?? 'Hello! How can we help you today?');

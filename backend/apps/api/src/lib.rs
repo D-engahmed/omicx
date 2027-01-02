@@ -8,6 +8,7 @@ pub mod email;
 pub mod error;
 pub mod identity;
 pub mod memberships;
+pub mod operations;
 pub mod organizations;
 pub mod outbox;
 pub mod rate_limit;
@@ -93,7 +94,7 @@ pub struct ReadyResponse {
     info(
         title = "OMICX API",
         version = "0.1.0",
-        description = "OMICX API. Step 02 secured identity, authentication, server-managed sessions, password recovery, encrypted outbox, and BPO Organization bootstrap. Step 03 adds Organization Workspace and Access Management. Step 04 adds Website Chat, WhatsApp Cloud API channel lifecycle, public widget delivery, conversation operations, durable outbound attempts, and Routing Exceptions.",
+        description = "OMICX API. Step 02 secured identity, authentication, server-managed sessions, password recovery, encrypted outbox, and BPO Organization bootstrap. Step 03 adds Organization Workspace and Access Management. Step 04 adds Website Chat, WhatsApp Cloud API channel lifecycle, public widget delivery, conversation operations, durable outbound attempts, and Routing Exceptions. Step 05 adds durable Notifications and Realtime events. Step 06 adds Supervisor Operations and operational reporting.",
         license(name = "UNLICENSED")
     ),
     paths(
@@ -172,7 +173,9 @@ pub struct ReadyResponse {
         crate::conversations::handlers::send_conversation_reply,
         crate::conversations::handlers::retry_outbound_message,
         crate::conversations::handlers::skip_outbound_message,
-        crate::conversations::handlers::list_routing_exceptions
+        crate::conversations::handlers::list_routing_exceptions,
+        crate::operations::handlers::get_live_operations,
+        crate::operations::handlers::get_operations_summary
     ),
     components(schemas(
         LiveResponse,
@@ -254,7 +257,14 @@ pub struct ReadyResponse {
         crate::realtime::RealtimeSyncResponse,
         crate::realtime::RealtimeHealthResponse,
         crate::realtime::WebsiteChatRealtimeTicketResponse,
-        crate::realtime::WebsiteChatRealtimeEventResponse
+        crate::realtime::WebsiteChatRealtimeEventResponse,
+        crate::operations::OperationsLiveResponse,
+        crate::operations::OperationsQueueResponse,
+        crate::operations::OperationsConversationResponse,
+        crate::operations::AgentWorkloadResponse,
+        crate::operations::OperationsSummaryResponse,
+        crate::operations::OperationsPeriodResponse,
+        crate::operations::ClientBusinessSummaryResponse
     ))
 )]
 pub struct ApiDoc;
@@ -698,6 +708,14 @@ pub fn build_router(state: AppState, cors_allowed_origins: &[String]) -> Router 
         .route(
             "/api/v1/routing-exceptions",
             get(crate::conversations::handlers::list_routing_exceptions),
+        )
+        .route(
+            "/api/v1/operations/live",
+            get(crate::operations::handlers::get_live_operations),
+        )
+        .route(
+            "/api/v1/operations/summary",
+            get(crate::operations::handlers::get_operations_summary),
         )
         .route(
             "/api/v1/notifications",

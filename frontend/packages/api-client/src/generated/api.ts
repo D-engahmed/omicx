@@ -34,6 +34,7 @@ export enum Permission {
   ManageChannels = "manage_channels",
   ViewInbox = "view_inbox",
   ViewRoutingExceptions = "view_routing_exceptions",
+  ViewOperations = "view_operations",
 }
 
 export enum MembershipState {
@@ -88,6 +89,22 @@ export interface ActivationTestResponse {
   id: string;
   status: string;
   test_recipient_phone?: string | null;
+}
+
+export interface AgentWorkloadResponse {
+  /** @format uuid */
+  client_business_id: string;
+  client_business_name: string;
+  email: string;
+  /** @format uuid */
+  membership_id: string;
+  /** @format int64 */
+  open_count: number;
+  /** @format int64 */
+  pending_count: number;
+  role: string;
+  /** @format int64 */
+  total_count: number;
 }
 
 export interface AssignConversationRequest {
@@ -164,6 +181,27 @@ export interface ClientBusinessResponse {
   organization_id: string;
   timezone: string;
   updated_at: string;
+}
+
+export interface ClientBusinessSummaryResponse {
+  agent_workload: AgentWorkloadResponse[];
+  /** @format int64 */
+  answered_conversation_count: number;
+  /** @format double */
+  average_first_response_time_seconds?: number | null;
+  /** @format uuid */
+  client_business_id: string;
+  client_business_name: string;
+  /** @format int64 */
+  conversation_count: number;
+  /** @format int64 */
+  delayed_conversation_count: number;
+  lifecycle_state: string;
+  period_end: string;
+  period_start: string;
+  timezone: string;
+  /** @format int64 */
+  unanswered_conversation_count: number;
 }
 
 export interface ConfigureWebsiteChatRequest {
@@ -390,6 +428,67 @@ export interface NotificationResponse {
   metadata: any;
   notification_type: string;
   read_at?: string | null;
+}
+
+export interface OperationsConversationResponse {
+  /** @format uuid */
+  assigned_membership_id?: string | null;
+  assigned_to_email?: string | null;
+  channel_type: string;
+  /** @format uuid */
+  client_business_id: string;
+  client_business_name: string;
+  client_business_timezone: string;
+  /** @format uuid */
+  conversation_id: string;
+  created_at: string;
+  delayed_unanswered: boolean;
+  delayed_unassigned: boolean;
+  is_delayed: boolean;
+  is_unassigned: boolean;
+  latest_qualifying_inbound_at?: string | null;
+  /** @format uuid */
+  team_id: string;
+  team_name: string;
+  unassigned_since?: string | null;
+}
+
+export interface OperationsLiveResponse {
+  agent_workload: AgentWorkloadResponse[];
+  delayed_conversations: OperationsConversationResponse[];
+  generated_at: string;
+  queues: OperationsQueueResponse[];
+  truncated: boolean;
+  unassigned_conversations: OperationsConversationResponse[];
+}
+
+export interface OperationsPeriodResponse {
+  from: string;
+  to: string;
+}
+
+export interface OperationsQueueResponse {
+  /** @format uuid */
+  client_business_id: string;
+  client_business_name: string;
+  client_business_timezone: string;
+  /** @format int64 */
+  delayed_open_count: number;
+  /** @format int64 */
+  open_count: number;
+  /** @format int64 */
+  pending_count: number;
+  /** @format uuid */
+  team_id: string;
+  team_name: string;
+  /** @format int64 */
+  unassigned_open_count: number;
+}
+
+export interface OperationsSummaryResponse {
+  client_businesses: ClientBusinessSummaryResponse[];
+  generated_at: string;
+  period: OperationsPeriodResponse;
 }
 
 export interface OrganizationBootstrapResponse {
@@ -931,6 +1030,14 @@ export type NotificationUnreadCountError = ErrorResponse;
 export type MarkNotificationReadData = NotificationResponse;
 
 export type MarkNotificationReadError = ErrorResponse;
+
+export type GetLiveOperationsData = OperationsLiveResponse;
+
+export type GetLiveOperationsError = ErrorResponse;
+
+export type GetOperationsSummaryData = OperationsSummaryResponse;
+
+export type GetOperationsSummaryError = ErrorResponse;
 
 export type CreateOrganizationData = OrganizationBootstrapResponse;
 
@@ -2028,6 +2135,41 @@ export namespace Api {
     export type RequestBody = never;
     export type RequestHeaders = {};
     export type ResponseBody = MarkNotificationReadData;
+  }
+
+  /**
+   * No description
+   * @tags operations
+   * @name GetLiveOperations
+   * @request GET:/api/v1/operations/live
+   * @secure
+   */
+  export namespace GetLiveOperations {
+    export type RequestParams = {};
+    export type RequestQuery = {};
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = GetLiveOperationsData;
+  }
+
+  /**
+   * No description
+   * @tags operations
+   * @name GetOperationsSummary
+   * @request GET:/api/v1/operations/summary
+   * @secure
+   */
+  export namespace GetOperationsSummary {
+    export type RequestParams = {};
+    export type RequestQuery = {
+      /** Inclusive start date as YYYY-MM-DD, interpreted in each Client Business's IANA timezone */
+      from: string;
+      /** Inclusive end date as YYYY-MM-DD, interpreted in each Client Business's IANA timezone; the range may not exceed 366 days */
+      to: string;
+    };
+    export type RequestBody = never;
+    export type RequestHeaders = {};
+    export type ResponseBody = GetOperationsSummaryData;
   }
 
   /**

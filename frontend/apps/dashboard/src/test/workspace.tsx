@@ -60,6 +60,7 @@ export const ALL_PERMISSIONS = [
   'manage_channels',
   'view_inbox',
   'view_routing_exceptions',
+  'view_operations',
 ];
 
 export const OWNER_ME: MockApiResponse = {

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OMICX API",
-    "description": "OMICX API. Step 02 secured identity, authentication, server-managed sessions, password recovery, encrypted outbox, and BPO Organization bootstrap. Step 03 adds Organization Workspace and Access Management. Step 04 adds Website Chat, WhatsApp Cloud API channel lifecycle, public widget delivery, conversation operations, durable outbound attempts, and Routing Exceptions.",
+    "description": "OMICX API. Step 02 secured identity, authentication, server-managed sessions, password recovery, encrypted outbox, and BPO Organization bootstrap. Step 03 adds Organization Workspace and Access Management. Step 04 adds Website Chat, WhatsApp Cloud API channel lifecycle, public widget delivery, conversation operations, durable outbound attempts, and Routing Exceptions. Step 05 adds durable Notifications and Realtime events. Step 06 adds Supervisor Operations and operational reporting.",
     "license": {
       "name": "UNLICENSED"
     },
@@ -3921,6 +3921,126 @@
         ]
       }
     },
+    "/api/v1/operations/live": {
+      "get": {
+        "tags": [
+          "operations"
+        ],
+        "operationId": "get_live_operations",
+        "responses": {
+          "200": {
+            "description": "Current authorized queues, unassigned and delayed Conversations, and Agent workload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationsLiveResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operations reporting is not permitted for this Membership",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/operations/summary": {
+      "get": {
+        "tags": [
+          "operations"
+        ],
+        "operationId": "get_operations_summary",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Inclusive start date as YYYY-MM-DD, interpreted in each Client Business's IANA timezone",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Inclusive end date as YYYY-MM-DD, interpreted in each Client Business's IANA timezone; the range may not exceed 366 days",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Standard operational summary for the authorized Client Business scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationsSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid selected period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operations reporting is not permitted for this Membership",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/organizations": {
       "post": {
         "tags": [
@@ -5690,6 +5810,50 @@
           }
         }
       },
+      "AgentWorkloadResponse": {
+        "type": "object",
+        "required": [
+          "client_business_id",
+          "client_business_name",
+          "membership_id",
+          "email",
+          "role",
+          "open_count",
+          "pending_count",
+          "total_count"
+        ],
+        "properties": {
+          "client_business_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_business_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "open_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "role": {
+            "type": "string"
+          },
+          "total_count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "AssignConversationRequest": {
         "type": "object",
         "required": [
@@ -5959,6 +6123,72 @@
           },
           "updated_at": {
             "type": "string"
+          }
+        }
+      },
+      "ClientBusinessSummaryResponse": {
+        "type": "object",
+        "required": [
+          "client_business_id",
+          "client_business_name",
+          "timezone",
+          "lifecycle_state",
+          "period_start",
+          "period_end",
+          "conversation_count",
+          "answered_conversation_count",
+          "unanswered_conversation_count",
+          "delayed_conversation_count",
+          "agent_workload"
+        ],
+        "properties": {
+          "agent_workload": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentWorkloadResponse"
+            }
+          },
+          "answered_conversation_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "average_first_response_time_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "client_business_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_business_name": {
+            "type": "string"
+          },
+          "conversation_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "delayed_conversation_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lifecycle_state": {
+            "type": "string"
+          },
+          "period_end": {
+            "type": "string"
+          },
+          "period_start": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "unanswered_conversation_count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -6778,6 +7008,218 @@
           }
         }
       },
+      "OperationsConversationResponse": {
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "client_business_id",
+          "client_business_name",
+          "client_business_timezone",
+          "team_id",
+          "team_name",
+          "channel_type",
+          "created_at",
+          "is_unassigned",
+          "is_delayed",
+          "delayed_unassigned",
+          "delayed_unanswered"
+        ],
+        "properties": {
+          "assigned_membership_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "assigned_to_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel_type": {
+            "type": "string"
+          },
+          "client_business_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_business_name": {
+            "type": "string"
+          },
+          "client_business_timezone": {
+            "type": "string"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "delayed_unanswered": {
+            "type": "boolean"
+          },
+          "delayed_unassigned": {
+            "type": "boolean"
+          },
+          "is_delayed": {
+            "type": "boolean"
+          },
+          "is_unassigned": {
+            "type": "boolean"
+          },
+          "latest_qualifying_inbound_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "team_name": {
+            "type": "string"
+          },
+          "unassigned_since": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "OperationsLiveResponse": {
+        "type": "object",
+        "required": [
+          "generated_at",
+          "queues",
+          "unassigned_conversations",
+          "delayed_conversations",
+          "agent_workload",
+          "truncated"
+        ],
+        "properties": {
+          "agent_workload": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentWorkloadResponse"
+            }
+          },
+          "delayed_conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationsConversationResponse"
+            }
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "queues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationsQueueResponse"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "unassigned_conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationsConversationResponse"
+            }
+          }
+        }
+      },
+      "OperationsPeriodResponse": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
+      "OperationsQueueResponse": {
+        "type": "object",
+        "required": [
+          "client_business_id",
+          "client_business_name",
+          "client_business_timezone",
+          "team_id",
+          "team_name",
+          "open_count",
+          "pending_count",
+          "unassigned_open_count",
+          "delayed_open_count"
+        ],
+        "properties": {
+          "client_business_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_business_name": {
+            "type": "string"
+          },
+          "client_business_timezone": {
+            "type": "string"
+          },
+          "delayed_open_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "open_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "team_name": {
+            "type": "string"
+          },
+          "unassigned_open_count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "OperationsSummaryResponse": {
+        "type": "object",
+        "required": [
+          "period",
+          "generated_at",
+          "client_businesses"
+        ],
+        "properties": {
+          "client_businesses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientBusinessSummaryResponse"
+            }
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/OperationsPeriodResponse"
+          }
+        }
+      },
       "OrganizationBootstrapResponse": {
         "type": "object",
         "required": [
@@ -6914,7 +7356,8 @@
           "view_channels",
           "manage_channels",
           "view_inbox",
-          "view_routing_exceptions"
+          "view_routing_exceptions",
+          "view_operations"
         ]
       },
       "PreviewInvitationRequest": {

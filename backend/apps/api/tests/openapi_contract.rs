@@ -72,6 +72,8 @@ async fn openapi_endpoint_matches_committed_contract() {
         "/api/v1/realtime/events",
         "/api/v1/realtime/health",
         "/api/v1/realtime/ws",
+        "/api/v1/operations/live",
+        "/api/v1/operations/summary",
         "/api/v1/webhooks/whatsapp",
     ] {
         assert!(served["paths"][path].is_object(), "missing path {path}");
@@ -94,6 +96,7 @@ async fn openapi_endpoint_matches_committed_contract() {
         "manage_channels",
         "view_inbox",
         "view_routing_exceptions",
+        "view_operations",
     ] {
         assert!(
             permission_values.contains(&required),

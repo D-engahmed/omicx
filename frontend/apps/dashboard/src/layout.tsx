@@ -34,6 +34,12 @@ interface NavigationItem {
 const workspaceNavigation: NavigationItem[] = [
   { to: '/dashboard', label: 'Overview', icon: 'overview' },
   {
+    to: '/operations',
+    label: 'Operations',
+    icon: 'operations',
+    permission: Permission.ViewOperations,
+  },
+  {
     to: '/inbox',
     label: 'Inbox',
     icon: 'mail',
@@ -84,6 +90,9 @@ const workspaceNavigation: NavigationItem[] = [
 ];
 
 function pageContext(pathname: string): { section: string; title: string } {
+  if (pathname === '/operations') {
+    return { section: 'Operations', title: 'Supervisor operations' };
+  }
   if (pathname.startsWith('/inbox/')) {
     return { section: 'Inbox', title: 'Conversation' };
   }

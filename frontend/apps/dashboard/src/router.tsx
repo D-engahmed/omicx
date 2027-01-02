@@ -26,6 +26,7 @@ import { DashboardPage } from './pages/dashboard';
 import { DocsPage } from './pages/docs';
 import { LandingPage } from './pages/landing';
 import { OnboardingPage } from './pages/onboarding';
+import { OperationsPage } from './pages/operations';
 import {
   AcceptInvitationPage,
   ClientBusinessDetailPage,
@@ -120,6 +121,7 @@ export const appRoutes: RouteObject[] = [
               { path: '/workspace/members', element: <MembersPage /> },
               { path: '/workspace/invitations', element: <InvitationsPage /> },
               { path: '/workspace/supervisors', element: <SupervisorsPage /> },
+              { path: '/operations', element: <OperationsPage /> },
               { path: '/inbox', element: <InboxPage /> },
               { path: '/inbox/:conversationId', element: <ConversationDetailPage /> },
               { path: '/channels', element: <ChannelsPage /> },

@@ -496,6 +496,11 @@ async fn me_projects_every_canonical_permission_for_role() {
             .iter()
             .any(|item| item == "manage_channels")
     );
+    assert!(
+        !support_permissions
+            .iter()
+            .any(|item| item == "view_operations")
+    );
 }
 
 #[tokio::test]

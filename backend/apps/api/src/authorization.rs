@@ -30,12 +30,13 @@ pub enum Permission {
     ManageChannels,
     ViewInbox,
     ViewRoutingExceptions,
+    ViewOperations,
 }
 
 impl Permission {
     /// Canonical permission vocabulary used for projections such as `/me` and
     /// OpenAPI contract tests.
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 19] = [
         Permission::ViewWorkspace,
         Permission::ViewClientBusinesses,
         Permission::ManageClientBusinesses,
@@ -54,6 +55,7 @@ impl Permission {
         Permission::ManageChannels,
         Permission::ViewInbox,
         Permission::ViewRoutingExceptions,
+        Permission::ViewOperations,
     ];
 
     pub fn is_allowed(self, role: MembershipRole) -> bool {
@@ -65,6 +67,10 @@ impl Permission {
             | Self::ViewChannels
             | Self::ViewInbox
             | Self::AcceptInvitation => true,
+            Self::ViewOperations => matches!(
+                role,
+                MembershipRole::Owner | MembershipRole::Administrator | MembershipRole::Supervisor
+            ),
             Self::ViewMemberships | Self::ViewInvitations | Self::ViewRoutingExceptions => {
                 matches!(role, MembershipRole::Owner | MembershipRole::Administrator)
             }
